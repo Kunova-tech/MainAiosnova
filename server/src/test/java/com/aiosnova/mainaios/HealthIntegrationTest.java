@@ -61,6 +61,11 @@ class HealthIntegrationTest {
     }
 
     @Test
+    void defaultProfileDoesNotRequireADatabase() {
+        assertTrue(context.getBeansOfType(javax.sql.DataSource.class).isEmpty());
+    }
+
+    @Test
     void unimplementedBusinessAndManagementRoutesAreNotExposed() throws Exception {
         assertEquals(404, get("/api/employees").getStatus());
         assertEquals(404, get("/actuator/env").getStatus());

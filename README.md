@@ -2,7 +2,7 @@
 
 Complete React + TypeScript + Vite frontend copied from aiosnova, including all source pages, routes, sidebar, company/module tabs, UI components, translations, themes and public assets.
 
-A Spring Boot backend skeleton now lives in `server/`, with independent EC2 deployment scripts in `deploy/`. See [server/README.md](server/README.md) for setup. It currently provides health checks only, with no database or business APIs. Vite has no API proxy. Demo API responses continue to run in the browser through MSW, including in the production preview.
+A Spring Boot backend lives in `server/`, with independent EC2 deployment scripts in `deploy/`. See [server/README.md](server/README.md) for setup. It provides health checks and opt-in MySQL connectivity, with no business APIs yet. Vite has no API proxy. Demo API responses continue to run in the browser through MSW, including in the production preview.
 
 ## Run
 

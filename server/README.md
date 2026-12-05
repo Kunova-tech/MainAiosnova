@@ -1,8 +1,8 @@
 # MainAiosnova backend
 
 Spring Boot 4.1.1 / Java 21 backend, following PosSystem's `server/` layout.
-This initial service provides deployment health checks only. It has no database,
-authentication or business APIs, and the frontend continues using browser mocks.
+This service provides deployment health checks and opt-in MySQL connectivity.
+It has no authentication or business APIs, and the frontend continues using browser mocks.
 
 ## Local development
 
@@ -70,6 +70,39 @@ No inbound EC2 rule for port 8082 is needed; Nginx connects through localhost.
    curl -f http://127.0.0.1:8082/api/health
    sudo journalctl -u mainaios-backend -n 100 --no-pager
    ```
+
+## MySQL connection
+
+The default profile starts without a database. To enable the dedicated `mainaios`
+database in the existing `aiosnova-mysql` container, edit
+`/etc/mainaios/backend.env` on EC2 (keep SERVER_ADDRESS and SERVER_PORT):
+
+```properties
+SPRING_PROFILES_ACTIVE=database
+DB_URL=jdbc:mysql://127.0.0.1:3306/mainaios
+DB_USERNAME=mainaios_app
+DB_PASSWORD="your_actual_password"
+```
+
+This is a systemd EnvironmentFile: quote passwords containing spaces or `#`, and
+escape any literal double quotes or backslashes inside double quotes. Do not put
+this file or actual passwords in Git. The root-owned file should remain mode 600.
+The Spring process runs on the host, so it uses the container's published local
+port 3306; the separate RentalApp container uses port 3307.
+
+Deploy the JDBC-enabled backend before enabling this profile. Then restart and
+check the local Actuator endpoint, which now includes MySQL connectivity:
+
+```bash
+sudo systemctl restart mainaios-backend
+curl -f http://127.0.0.1:8082/actuator/health
+sudo journalctl -u mainaios-backend -n 80 --no-pager
+```
+
+`/api/health` reports service identity/commit only; use `/actuator/health` to
+verify the database. Health details stay hidden, while DB failure returns a
+non-success health response. This setup does not create business tables or run
+schema migrations. Existing schemas and accounts for other apps are unaffected.
 
 ## Nginx API routing
 
