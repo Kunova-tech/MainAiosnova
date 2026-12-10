@@ -16,6 +16,7 @@ class DatabaseProfileTest {
         try (var context = new SpringApplicationBuilder(MainAiosnovaApplication.class)
                 .web(WebApplicationType.NONE)
                 .run("--spring.profiles.active=database",
+                    "--spring.flyway.enabled=false",
                      "--DB_URL=jdbc:mysql://127.0.0.1:1/mainaios",
                      "--DB_USERNAME=mainaios_test",
                      "--DB_PASSWORD=non-secret-test")) {
