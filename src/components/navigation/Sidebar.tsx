@@ -13,6 +13,7 @@ import {
   getSectionIcon,
   IconBuilding,
   IconChevron,
+  IconFolder,
   IconLogout,
   IconPanelLeft,
 } from '@/components/navigation/SidebarIcons'
@@ -420,7 +421,7 @@ function SectionBlock({
   )
 }
 
-export function Sidebar() {
+export function Sidebar({ primaryLink }: { primaryLink?: SidebarLink } = {}) {
   const location = useLocation()
   const user = useAuthStore((state) => state.user)
   const isHydrated = useAuthStore((state) => state.isHydrated)
@@ -458,7 +459,8 @@ export function Sidebar() {
   const activeModule = findModuleByPath(location.pathname)
   const posModule = activeModule?.module.id === 'customer-revenue.pos' ? activeModule : null
   const PosIcon = getModuleIcon('POS')
-  const displayedSections = posModule ? [] : sections
+  const displayedSections = primaryLink || posModule ? [] : sections
+  const primaryLabel = primaryLink ? navLabel(primaryLink) : undefined
   const level2Items = useMemo(
     () => buildLevel2Items(companyOptions, companyGroups),
     [companyOptions, companyGroups],
@@ -543,7 +545,7 @@ export function Sidebar() {
   }, [flyoutSectionId, iconTipLabel, companiesPanelOpen])
 
   useEffect(() => {
-    if (!isHydrated) {
+    if (!isHydrated || primaryLink) {
       return
     }
 
@@ -563,7 +565,7 @@ export function Sidebar() {
       cancelled = true
       controller.abort()
     }
-  }, [isHydrated, sessionUserId, sessionToken, setCompanyData])
+  }, [isHydrated, primaryLink, sessionUserId, sessionToken, setCompanyData])
 
   async function handleLogout() {
     await logout()
@@ -705,7 +707,11 @@ export function Sidebar() {
       className={['sidebar-shell', collapsed ? 'sidebar-shell--collapsed' : ''].filter(Boolean).join(' ')}
     >
       <aside
-        className={['sidebar', collapsed ? 'sidebar--collapsed' : ''].filter(Boolean).join(' ')}
+        className={[
+          'sidebar',
+          primaryLink ? 'sidebar--single-link' : '',
+          collapsed ? 'sidebar--collapsed' : '',
+        ].filter(Boolean).join(' ')}
         aria-label={t('shell.primaryNav')}
         data-collapsed={collapsed ? 'true' : 'false'}
         data-company-id={companyId || undefined}
@@ -732,7 +738,22 @@ export function Sidebar() {
       </div>
 
       <nav className="sidebar__nav">
-        {posModule && (
+        {primaryLink && (
+          <section className="sidebar__section">
+            <GlassNavLink
+              to={primaryLink.path}
+              title={primaryLabel}
+              aria-label={primaryLabel}
+              className={collapsed ? 'sidebar__section-icon-only' : undefined}
+            >
+              <span className="sidebar__row-main">
+                <span className="sidebar__icon"><IconFolder /></span>
+                <span className="sidebar__label">{primaryLabel}</span>
+              </span>
+            </GlassNavLink>
+          </section>
+        )}
+        {!primaryLink && posModule && (
           <section className="sidebar__section">
             <GlassNavLink to="/system/core/employees" title="Main Sidebar" aria-label="Main Sidebar">
               <span className="sidebar__row-main">
@@ -760,7 +781,7 @@ export function Sidebar() {
             onExpand={() => setCollapsed(false)}
           />
         ))}
-        {posModule && (
+        {!primaryLink && posModule && (
           <section className="sidebar__section sidebar__pos-section" aria-label="POS">
             {collapsed ? (
               <button type="button" className="sidebar__item sidebar__section-icon-only is-active" aria-label="Expand POS menu" title="POS" onClick={() => setCollapsed(false)}>

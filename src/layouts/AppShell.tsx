@@ -1,6 +1,7 @@
 import { createContext, useState, type ReactNode } from 'react'
 import { Outlet } from 'react-router-dom'
 import { Sidebar } from '@/components/navigation/Sidebar'
+import type { SidebarLink } from '@/navigation/sidebarNav'
 import { ModuleTabs } from './ModuleTabs'
 import { CompanyTabs } from './CompanyTabs'
 import './AppShell.css'
@@ -15,23 +16,27 @@ type PageHeader = {
 
 export const AppShellHeaderContext = createContext<(header: PageHeader) => void>(() => {})
 
-type AppShellProps = { children?: ReactNode }
+type AppShellProps = { children?: ReactNode; primaryLink?: SidebarLink }
 
-export function AppShell({ children }: AppShellProps) {
+export function AppShell({ children, primaryLink }: AppShellProps) {
   const [, setHeader] = useState<PageHeader>(null)
 
-  return (
-    <IdentityNavigationAccessProvider>
-      <AppShellHeaderContext.Provider value={setHeader}>
-      <div className="app-shell">
-        <Sidebar />
+  const shell = (
+    <AppShellHeaderContext.Provider value={setHeader}>
+      <div className={primaryLink ? 'app-shell app-shell--single-link' : 'app-shell'}>
+        <Sidebar primaryLink={primaryLink} />
         <div className="app-shell__workspace">
-          <CompanyTabs />
-          <ModuleTabs />
+          {!primaryLink && (
+            <>
+              <CompanyTabs />
+              <ModuleTabs />
+            </>
+          )}
           <main className="app-shell__main">{children ?? <Outlet />}</main>
         </div>
       </div>
-      </AppShellHeaderContext.Provider>
-    </IdentityNavigationAccessProvider>
+    </AppShellHeaderContext.Provider>
   )
+
+  return primaryLink ? shell : <IdentityNavigationAccessProvider>{shell}</IdentityNavigationAccessProvider>
 }

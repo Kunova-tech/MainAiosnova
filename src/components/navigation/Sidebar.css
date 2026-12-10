@@ -510,6 +510,16 @@
   text-overflow: ellipsis;
 }
 
+.sidebar--single-link :is(
+  .sidebar__label,
+  .sidebar__avatar,
+  .sidebar__user strong,
+  .sidebar__user span
+),
+.sidebar--single-link .sidebar__preferences .language-switcher__trigger {
+  font-size: var(--text-sm);
+}
+
 .sidebar__logout {
   width: 100%;
   flex: 1;

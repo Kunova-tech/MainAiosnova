@@ -33,3 +33,6 @@ build/
 .vscode/
 /target/
 /.m2/
+
+# Local Spring Boot startup configuration
+/application.yml
