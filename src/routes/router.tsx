@@ -16,6 +16,9 @@ import { OrganizationPage } from '@/modules/core/identity/pages/OrganizationPage
 import { IdentityAccessRoute } from '@/modules/core/identity/IdentityAccessRoute'
 import { RolesAndAccessPage } from '@/modules/core/identity/pages/RolesAndAccessPage'
 import { ActivityPage } from '@/modules/core/identity/pages/ActivityPage'
+import { OnboardingLayout } from '@/modules/onboarding/OnboardingLayout'
+import { CreateMerchantPage } from '@/modules/onboarding/pages/CreateMerchantPage'
+import { OnboardingRequestsPage } from '@/modules/onboarding/pages/OnboardingRequestsPage'
 
 export function AppRouter() {
   return (
@@ -34,8 +37,12 @@ export function AppRouter() {
         <Route path="/oauth/:provider/callback" element={<OAuthCallbackPage />} />
 
         <Route element={<ProtectedRoute />}>
+          <Route element={<OnboardingLayout />}>
+            <Route path="/" element={<Navigate to="/onboarding/requests" replace />} />
+            <Route path="/onboarding/requests" element={<OnboardingRequestsPage />} />
+            <Route path="/onboarding/requests/new" element={<CreateMerchantPage />} />
+          </Route>
           <Route element={<AppShell />}>
-            <Route path="/" element={<Navigate to="/customer-revenue/pos/categories" replace />} />
             <Route path="/mfa/setup" element={<MfaSetupPage />} />
 
             <Route element={<IdentityAccessRoute />}>

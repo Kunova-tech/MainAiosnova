@@ -54,15 +54,18 @@ export function TextField({
     if (event.defaultPrevented || props.disabled || props.readOnly) {
       return
     }
+    const input = event.currentTarget
+    const start = input.selectionStart
+    const end = input.selectionEnd
+    if (start === null || end === null) {
+      return
+    }
     const pasted = event.clipboardData.getData('text')
     if (!pasted) {
       return
     }
     event.preventDefault()
-    const input = event.currentTarget
     const current = String(props.value ?? input.value ?? '')
-    const start = input.selectionStart ?? current.length
-    const end = input.selectionEnd ?? current.length
     let next = `${current.slice(0, start)}${pasted}${current.slice(end)}`
     if (typeof props.maxLength === 'number' && props.maxLength >= 0) {
       next = next.slice(0, props.maxLength)

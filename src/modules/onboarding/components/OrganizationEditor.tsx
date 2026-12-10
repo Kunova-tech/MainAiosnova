@@ -1,0 +1,207 @@
+import { useEffect, useRef, useState } from 'react'
+import { FormField } from '@/components/ui/FormField'
+import { GlassButton } from '@/components/ui/GlassButton'
+import { GlassFormDialog } from '@/components/ui/GlassFormDialog'
+import { TextField } from '@/components/ui/TextField'
+import type { CompanyDraft } from '../services/onboardingApi'
+
+type CompanyEntry = CompanyDraft & { id: string }
+type GroupEntry = { id: string; name: string; companies: CompanyEntry[] }
+
+export type OrganizationDraft = {
+  groups: GroupEntry[]
+  independentCompanies: CompanyEntry[]
+}
+
+type OrganizationDialog =
+  | { kind: 'details'; groupId: string }
+  | { kind: 'group'; id?: string; name: string }
+  | { kind: 'company'; id?: string; groupId?: string; name: string; code: string }
+
+type ListEntry = { id: string; name: string; detail: string }
+
+function OrganizationList({ entries, label, empty, onOpen }: {
+  entries: ListEntry[]
+  label: string
+  empty: string
+  onOpen: (id: string) => void
+}) {
+  const listRef = useRef<HTMLUListElement>(null)
+  const previousCount = useRef(entries.length)
+
+  useEffect(() => {
+    const list = listRef.current
+    if (list && entries.length > previousCount.current) list.scrollTop = list.scrollHeight
+    previousCount.current = entries.length
+  }, [entries.length])
+
+  return (
+    <ul ref={listRef} className="onboarding-organization-list" aria-label={label}>
+      {entries.length ? entries.map(({ id, name, detail }) => (
+        <li key={id}>
+          <GlassButton className="onboarding-organization-row" aria-haspopup="dialog" onClick={() => onOpen(id)}>
+            <span className="onboarding-organization-name" title={name}>{name}</span>
+            <span className="onboarding-organization-detail" title={detail}>{detail}</span>
+            <span aria-hidden="true">›</span>
+          </GlassButton>
+        </li>
+      )) : <li className="onboarding-list-empty">{empty}</li>}
+    </ul>
+  )
+}
+
+function companyRows(companies: CompanyEntry[]) {
+  return companies.map(({ id, name, code }) => ({ id, name, detail: code }))
+}
+
+export function OrganizationEditor({ draft, onChange }: {
+  draft: OrganizationDraft
+  onChange: (draft: OrganizationDraft) => void
+}) {
+  const { groups, independentCompanies } = draft
+  const [dialog, setDialog] = useState<OrganizationDialog | null>(null)
+  const [dialogError, setDialogError] = useState('')
+  const dialogBody = useRef<HTMLDivElement>(null)
+  const dialogKind = dialog?.kind
+
+  useEffect(() => {
+    if (dialogKind) dialogBody.current?.querySelector<HTMLElement>('input, button')?.focus()
+  }, [dialogKind])
+
+  function openDialog(next: OrganizationDialog | null) {
+    setDialogError('')
+    setDialog(next)
+  }
+
+  function companiesIn(groupId?: string) {
+    return groupId ? groups.find(({ id }) => id === groupId)?.companies ?? [] : independentCompanies
+  }
+
+  function updateCompanies(groupId: string | undefined, companies: CompanyEntry[]) {
+    if (groupId) {
+      onChange({ ...draft, groups: groups.map((group) => group.id === groupId ? { ...group, companies } : group) })
+    } else {
+      onChange({ ...draft, independentCompanies: companies })
+    }
+  }
+
+  function editCompany(groupId?: string, companyId?: string) {
+    const company = companiesIn(groupId).find(({ id }) => id === companyId)
+    openDialog({ kind: 'company', groupId, id: company?.id, name: company?.name ?? '', code: company?.code ?? '' })
+  }
+
+  function returnFromEditor() {
+    const groupId = dialog?.kind === 'company' ? dialog.groupId : dialog?.kind === 'group' ? dialog.id : undefined
+    openDialog(groupId ? { kind: 'details', groupId } : null)
+  }
+
+  function saveEditor() {
+    if (dialog?.kind !== 'group' && dialog?.kind !== 'company') return
+    const name = dialog.name.trim()
+    if (dialog.kind === 'group') {
+      if (!name) return setDialogError('Enter a Group Name.')
+      if (groups.some((group) => group.id !== dialog.id && group.name.toLowerCase() === name.toLowerCase())) {
+        return setDialogError(`Group Name “${name}” is already in this request.`)
+      }
+      const updated = dialog.id
+        ? groups.map((group) => group.id === dialog.id ? { ...group, name } : group)
+        : [...groups, { id: crypto.randomUUID(), name, companies: [] }]
+      onChange({ ...draft, groups: updated })
+    } else {
+      const code = dialog.code.trim()
+      if (!name || !code) return setDialogError('Enter a Company Code and Company Name.')
+      const allCompanies = [...groups.flatMap((group) => group.companies), ...independentCompanies]
+      if (allCompanies.some((company) => company.id !== dialog.id && company.code.toLowerCase() === code.toLowerCase())) {
+        return setDialogError(`Company Code “${code}” is already in this request.`)
+      }
+      const companies = companiesIn(dialog.groupId)
+      const updated = dialog.id
+        ? companies.map((company) => company.id === dialog.id ? { ...company, name, code } : company)
+        : [...companies, { id: crypto.randomUUID(), name, code }]
+      updateCompanies(dialog.groupId, updated)
+    }
+    returnFromEditor()
+  }
+
+  function removeEntry() {
+    if (dialog?.kind === 'group') {
+      onChange({ ...draft, groups: groups.filter(({ id }) => id !== dialog.id) })
+      openDialog(null)
+    } else if (dialog?.kind === 'company') {
+      updateCompanies(dialog.groupId, companiesIn(dialog.groupId).filter(({ id }) => id !== dialog.id))
+      returnFromEditor()
+    }
+  }
+
+  const selectedGroup = dialog?.kind === 'details' ? groups.find(({ id }) => id === dialog.groupId) : undefined
+  const entryEditor = dialog?.kind === 'group' || dialog?.kind === 'company' ? dialog : null
+  const entryLabel = entryEditor?.kind === 'group' ? 'Group' : 'Company'
+
+  return (
+    <div className="onboarding-form-section onboarding-organization">
+      <section className="onboarding-groups" aria-labelledby="groups-heading">
+        <header className="onboarding-section-heading">
+          <h2 id="groups-heading">Groups</h2>
+          <GlassButton aria-haspopup="dialog" onClick={() => openDialog({ kind: 'group', name: '' })}>+ Add Group</GlassButton>
+        </header>
+        <OrganizationList
+          label="Groups"
+          empty="No groups yet."
+          entries={groups.map(({ id, name, companies }) => ({ id, name, detail: `${companies.length} ${companies.length === 1 ? 'company' : 'companies'}` }))}
+          onOpen={(groupId) => openDialog({ kind: 'details', groupId })}
+        />
+      </section>
+
+      <section className="onboarding-independent-companies" aria-labelledby="independent-heading">
+        <header className="onboarding-section-heading">
+          <h2 id="independent-heading">Independent Companies</h2>
+          <GlassButton aria-label="Add Independent Company" aria-haspopup="dialog" onClick={() => editCompany()}>+ Add Company</GlassButton>
+        </header>
+        <OrganizationList label="Independent Companies" empty="No independent companies yet."
+          entries={companyRows(independentCompanies)} onOpen={(id) => editCompany(undefined, id)} />
+      </section>
+
+      <GlassFormDialog
+        open={Boolean(selectedGroup || entryEditor)}
+        className="onboarding-organization-dialog"
+        title={selectedGroup?.name ?? `${entryEditor?.id ? 'Edit' : 'Add'} ${entryLabel}`}
+        error={dialogError}
+        hideConfirm={Boolean(selectedGroup)}
+        confirmLabel="Save"
+        cancelLabel={selectedGroup ? 'Done' : 'Cancel'}
+        onConfirm={saveEditor}
+        onCancel={returnFromEditor}
+        description={selectedGroup ? (
+          <div className="onboarding-dialog-body" ref={dialogBody}>
+            <header className="onboarding-section-heading">
+              <h4>Companies</h4>
+              <GlassButton onClick={() => editCompany(selectedGroup.id)}>+ Add Company</GlassButton>
+            </header>
+            <OrganizationList key={selectedGroup.id} label={`Companies in ${selectedGroup.name}`} empty="No companies yet."
+              entries={companyRows(selectedGroup.companies)} onOpen={(id) => editCompany(selectedGroup.id, id)} />
+            <div><GlassButton onClick={() => openDialog({ kind: 'group', id: selectedGroup.id, name: selectedGroup.name })}>Edit Group</GlassButton></div>
+          </div>
+        ) : entryEditor && (
+          <div className="onboarding-dialog-body" ref={dialogBody} onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.target instanceof HTMLInputElement) {
+              event.preventDefault()
+              saveEditor()
+            }
+          }}>
+            {entryEditor.kind === 'company' && (
+              <FormField htmlFor="onboarding-company-code" label="Company Code">
+                <TextField id="onboarding-company-code" value={entryEditor.code} required
+                  onChange={(event) => openDialog({ ...entryEditor, code: event.target.value })} />
+              </FormField>
+            )}
+            <FormField htmlFor="onboarding-entry-name" label={`${entryLabel} Name`}>
+              <TextField id="onboarding-entry-name" value={entryEditor.name} required
+                onChange={(event) => openDialog({ ...entryEditor, name: event.target.value })} />
+            </FormField>
+            {entryEditor.id && <div><GlassButton onClick={removeEntry}>Remove {entryLabel}</GlassButton></div>}
+          </div>
+        )}
+      />
+    </div>
+  )
+}
