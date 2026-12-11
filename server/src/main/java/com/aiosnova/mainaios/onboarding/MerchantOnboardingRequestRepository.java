@@ -1,0 +1,87 @@
+package com.aiosnova.mainaios.onboarding;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.List;
+import java.util.Optional;
+
+import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+@Repository
+@Profile("database")
+public class MerchantOnboardingRequestRepository {
+
+    private final JdbcTemplate jdbc;
+
+    public MerchantOnboardingRequestRepository(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public void insertPending(String requestId, long adminUserId, String payloadJson) {
+        int inserted = jdbc.update("""
+                INSERT INTO merchant_onboarding_requests (
+                    request_id,
+                    created_by,
+                    payload,
+                    status
+                )
+                VALUES (?, ?, ?, 'PENDING')
+                """,
+                requestId,
+                adminUserId,
+                payloadJson);
+
+        if (inserted != 1) {
+            throw new IllegalStateException(
+                    "Expected to insert exactly one merchant onboarding request");
+        }
+    }
+
+    public List<StoredOnboardingRequest> findAll() {
+        return jdbc.query("""
+                SELECT request_id, payload, status, aiosnova_merchant_id
+                FROM merchant_onboarding_requests
+                ORDER BY created_at DESC, id DESC
+                """,
+                MerchantOnboardingRequestRepository::mapRequest);
+    }
+
+    public Optional<StoredOnboardingRequest> findByRequestId(String requestId) {
+        return jdbc.query("""
+                SELECT request_id, payload, status, aiosnova_merchant_id
+                FROM merchant_onboarding_requests
+                WHERE request_id = ?
+                """,
+                MerchantOnboardingRequestRepository::mapRequest,
+                requestId).stream().findFirst();
+    }
+
+    private static StoredOnboardingRequest mapRequest(ResultSet rs, int rowNum)
+            throws SQLException {
+        return new StoredOnboardingRequest(
+                rs.getString("request_id"),
+                rs.getString("payload"),
+                rs.getString("status"),
+                rs.getString("aiosnova_merchant_id"));
+    }
+
+    public boolean markCompleted(String requestId, String aiosnovaMerchantId) {
+        return jdbc.update("""
+                UPDATE merchant_onboarding_requests
+                SET status = 'COMPLETED',
+                    aiosnova_merchant_id = ?
+                WHERE request_id = ?
+                  AND status = 'PENDING'
+                  AND aiosnova_merchant_id IS NULL
+                """, aiosnovaMerchantId, requestId) == 1;
+    }
+
+    public record StoredOnboardingRequest(
+            String requestId,
+            String payloadJson,
+            String status,
+            String aiosnovaMerchantId) {
+    }
+}

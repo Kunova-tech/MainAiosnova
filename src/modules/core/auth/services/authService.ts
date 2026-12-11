@@ -1,4 +1,4 @@
-import { apiRequest, refreshSession } from '@/services/httpClient'
+import { ApiError, apiRequest, refreshSession } from '@/services/httpClient'
 import { useAuthStore } from '@/stores/authStore'
 import type {
   ForgotPasswordRequest,
@@ -13,9 +13,8 @@ import type {
   MfaSetupStartResponse,
   MfaVerifyRequest,
   MessageResponse,
-  ResetPasswordRequest,
-  TacSendRequest,
-  TacVerifyRequest,
+  ResetPasswordRequest
+
 } from '@/modules/core/auth/types/auth'
 import { isMfaRequired, isMfaSetupRequired } from '@/modules/core/auth/types/auth'
 
@@ -54,61 +53,129 @@ export async function login(payload: LoginRequest): Promise<LoginResponse> {
   return data
 }
 
-export async function requestLoginTac(payload: TacSendRequest) {
-  return apiRequest<MessageResponse & { demoHint?: string; resendCooldown?: number }>('/api/auth/login/tac/send', {
+type MainTacSendResponse = {
+  challengeRef: string
+  message: string
+  resendCooldown?: number
+}
+
+type MainTacVerifyResponse = {
+  ticket: string
+  expiresAt: string
+  nextStep: 'MFA_SETUP' | 'MFA_VERIFY'
+}
+
+
+export function requestLoginTac(payload: { email: string }) {
+  return apiRequest<MainTacSendResponse>('/main-api/auth/login/tac/send', {
     method: 'POST',
-    body: payload,
+    body: { email: payload.email.trim() },
   })
 }
 
-export async function verifyLoginTac(payload: TacVerifyRequest): Promise<LoginResponse> {
-  const data = await apiRequest<LoginResponse>('/api/auth/login/tac/verify', {
+export async function verifyLoginTac(payload: { challengeRef: string; code: string }) {
+  const response = await apiRequest<MainTacVerifyResponse>('/main-api/auth/login/tac/verify', {
     method: 'POST',
     body: payload,
+    cache: 'no-store',
   })
-  if (isMfaSetupRequired(data)) {
-    useAuthStore.getState().setMfaSetupTicket(data.setupTicket)
-    return data
+
+  const store = useAuthStore.getState()
+  if (response.nextStep === 'MFA_SETUP') {
+    store.setMfaSetupTicket(response.ticket)
+  } else if (response.nextStep === 'MFA_VERIFY') {
+    store.setMfaTicket(response.ticket)
+  } else {
+    throw new Error('Email OTP response did not include a valid MFA next step.')
   }
-  if (isMfaRequired(data)) {
-    useAuthStore.getState().setMfaTicket(data.mfaTicket)
-    return data
-  }
-  useAuthStore.getState().setSession(data.accessToken, data.user)
-  return data
+
+  return response
 }
 
-export async function verifyMfa(payload: MfaVerifyRequest): Promise<LoginSuccessResponse> {
-  const data = await apiRequest<LoginSuccessResponse>('/api/auth/mfa/verify', {
-    method: 'POST',
-    body: payload,
+type MainMfaVerifyResponse = {
+  sessionToken: string
+  expiresAt: string
+}
+
+type MainSessionResponse = {
+  adminUserId: number
+  email: string
+  expiresAt: string
+}
+
+export async function fetchMainSessionUser(sessionToken: string) {
+  const admin = await apiRequest<MainSessionResponse>('/main-api/auth/session', {
+    bearerToken: sessionToken,
+    cache: 'no-store',
   })
-  useAuthStore.getState().setSession(data.accessToken, data.user)
-  return data
+
+  return {
+    id: String(admin.adminUserId),
+    email: admin.email,
+    name: admin.email,
+    mfaEnabled: true,
+    profileComplete: true,
+  }
+}
+
+export async function verifyMfa({ mfaTicket, code }: MfaVerifyRequest): Promise<void> {
+  const { sessionToken } = await apiRequest<MainMfaVerifyResponse>(
+    '/main-api/auth/mfa/verify',
+    {
+      method: 'POST',
+      bearerToken: mfaTicket,
+      body: { code },
+      cache: 'no-store',
+    },
+  )
+
+  const user = await fetchMainSessionUser(sessionToken)
+  useAuthStore.getState().setSession(sessionToken, user)
+}
+
+export type MainMfaSetupResponse = {
+  qrCodeSvg: string
 }
 
 export function startLoginMfaSetup(setupTicket: string, signal?: AbortSignal) {
-  return apiRequest<InvitationMfaSetup>('/api/auth/mfa/login-setup/start', {
-    method: 'POST', cache: 'no-store', body: { setupTicket }, signal,
+  return apiRequest<MainMfaSetupResponse>('/main-api/auth/mfa/setup', {
+    method: 'POST',
+    bearerToken: setupTicket,
+    cache: 'no-store',
+    signal,
   })
 }
 
-export async function confirmLoginMfaSetup(setupTicket: string, code: string) {
-  const data = await apiRequest<LoginSuccessResponse>('/api/auth/mfa/login-setup/confirm', {
-    method: 'POST', cache: 'no-store', body: { setupTicket, code },
+export function confirmLoginMfaSetup(setupTicket: string, code: string) {
+  return apiRequest<MainMfaVerifyResponse>('/main-api/auth/mfa/setup/confirm', {
+    method: 'POST',
+    bearerToken: setupTicket,
+    body: { code },
+    cache: 'no-store',
   })
-  useAuthStore.getState().setSession(data.accessToken, data.user)
-  return data
 }
 
 export async function logout(): Promise<void> {
+  const { accessToken, clearSession } = useAuthStore.getState()
+
+  if (!accessToken) {
+    clearSession()
+    return
+  }
+
   try {
-    await apiRequest<MessageResponse>('/api/auth/logout', {
+    await apiRequest<void>('/main-api/auth/logout', {
       method: 'POST',
-      csrf: true,
+      bearerToken: accessToken,
     })
-  } finally {
-    useAuthStore.getState().clearSession()
+  } catch (err) {
+    if (!(err instanceof ApiError && err.status === 401)) {
+      throw err
+    }
+  }
+
+  if (useAuthStore.getState().accessToken === accessToken) {
+    clearSession()
   }
 }
 
@@ -128,7 +195,7 @@ export async function completeOAuth(provider: OAuthProvider): Promise<LoginSucce
     ['localhost', '127.0.0.1', '[::1]'].includes(
       window.location.hostname,
     )
-  const data = await apiRequest<LoginSuccessResponse>(localTest ? '/api/auth/local-test-login' : `/api/auth/oauth/${provider}/callback`,localTest ? { method:'POST' } : {})
+  const data = await apiRequest<LoginSuccessResponse>(localTest ? '/api/auth/local-test-login' : `/api/auth/oauth/${provider}/callback`, localTest ? { method: 'POST' } : {})
   useAuthStore.getState().setSession(data.accessToken, data.user)
   return data
 }
