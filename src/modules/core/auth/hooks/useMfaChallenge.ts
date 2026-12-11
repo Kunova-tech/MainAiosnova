@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom'
 import { ApiError } from '@/services/httpClient'
 import { useAuthStore } from '@/stores/authStore'
 import { verifyMfa } from '@/modules/core/auth/services/authService'
-import { postAuthPath } from '@/modules/core/auth/types/auth'
 
 export function useMfaChallenge() {
   const navigate = useNavigate()
@@ -12,9 +11,15 @@ export function useMfaChallenge() {
   const [error, setError] = useState<string | null>(null)
 
   async function handleVerify(code: string) {
+    if (isSubmitting) return
+
     if (!mfaTicket) {
-      setError('MFA challenge expired. Please sign in again.')
-      navigate('/login')
+      navigate('/login', { replace: true })
+      return
+    }
+
+    if (!/^[0-9]{6}$/.test(code)) {
+      setError('Enter the 6-digit code from your Authenticator App.')
       return
     }
 
@@ -23,10 +28,18 @@ export function useMfaChallenge() {
 
     try {
       await verifyMfa({ mfaTicket, code })
-      navigate(postAuthPath())
+      navigate('/onboarding/requests', { replace: true })
     } catch (err) {
-      const message = err instanceof ApiError ? err.message : 'Unable to verify code.'
-      setError(message)
+      if (err instanceof ApiError && err.status === 401) {
+        useAuthStore.getState().setMfaTicket(null)
+        navigate('/login', { replace: true })
+      } else if (err instanceof ApiError && err.status === 400) {
+        setError('The Authenticator code is invalid or has already been used. Try the latest code.')
+      } else if (err instanceof ApiError && err.status === 409) {
+        setError('Set up your Authenticator App before signing in.')
+      } else {
+        setError(err instanceof ApiError ? err.message : 'Unable to finish signing in.')
+      }
     } finally {
       setIsSubmitting(false)
     }

@@ -39,6 +39,7 @@ type RequestOptions = {
   skipRefresh?: boolean
   signal?: AbortSignal
   cache?: RequestCache
+  bearerToken?: string
 }
 
 let refreshPromise: Promise<boolean> | null = null
@@ -92,11 +93,9 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     headers.set('Content-Type', 'application/json')
   }
 
-  if (auth) {
-    const token = useAuthStore.getState().accessToken
-    if (token) {
-      headers.set('Authorization', `Bearer ${token}`)
-    }
+  const token = options.bearerToken ?? (auth ? useAuthStore.getState().accessToken : null)
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`)
   }
 
   if (csrf) {
@@ -126,7 +125,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
   signal?.throwIfAborted()
 
-  if (response.status === 401 && auth && !skipRefresh) {
+  if (response.status === 401 && auth && !options.bearerToken && !skipRefresh) {
     const refreshed = await tryRefresh()
     if (refreshed) {
       return apiRequest<T>(path, { ...options, skipRefresh: true })
