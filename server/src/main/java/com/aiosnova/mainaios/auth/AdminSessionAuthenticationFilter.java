@@ -13,6 +13,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.util.ServletRequestPathUtils;
+import org.springframework.web.util.WebUtils;
 import org.springframework.web.util.pattern.PathPattern;
 import org.springframework.web.util.pattern.PathPatternParser;
 
@@ -20,8 +21,10 @@ import org.springframework.web.util.pattern.PathPatternParser;
 public class AdminSessionAuthenticationFilter extends OncePerRequestFilter {
 
     public static final String SESSION_ATTRIBUTE = "com.aiosnova.mainaios.auth.authenticatedAdminSession";
+    static final String RESTORED_TOKEN_ATTRIBUTE = "com.aiosnova.mainaios.auth.restoredSessionToken";
 
-    private static final Pattern BEARER_TOKEN = Pattern.compile("(?i)Bearer +([A-Za-z0-9_-]{43})");
+    private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_-]{43}");
+    private static final Pattern BEARER_TOKEN = Pattern.compile("(?i)Bearer +(" + TOKEN.pattern() + ")");
 
     private static final PathPattern SESSION_PATH = PathPatternParser.defaultInstance.parse("/api/auth/session");
 
@@ -30,9 +33,11 @@ public class AdminSessionAuthenticationFilter extends OncePerRequestFilter {
     private static final PathPattern ADMIN_PATH = PathPatternParser.defaultInstance.parse("/api/admin/**");
 
     private final Optional<AdminSessionRepository> sessions;
+    private final AdminSessionCookie sessionCookie;
 
-    public AdminSessionAuthenticationFilter(Optional<AdminSessionRepository> sessions) {
+    public AdminSessionAuthenticationFilter(Optional<AdminSessionRepository> sessions, AdminSessionCookie sessionCookie) {
         this.sessions = sessions;
+        this.sessionCookie = sessionCookie;
     }
 
     @Override
@@ -49,29 +54,44 @@ public class AdminSessionAuthenticationFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             FilterChain filterChain) throws ServletException, IOException {
         String authorization = request.getHeader(HttpHeaders.AUTHORIZATION);
-        if (authorization == null) {
-            reject(response);
-            return;
-        }
-
-        var bearer = BEARER_TOKEN.matcher(authorization);
-        if (!bearer.matches()) {
-            reject(response);
-            return;
-        }
-
-        String tokenHash = EmailOtpService.hashTicket(bearer.group(1));
-        AuthenticatedAdminSession session = sessions
-                .flatMap(repository -> repository.findAuthenticatedByTokenHash(tokenHash))
+        var path = ServletRequestPathUtils.getParsedRequestPath(request).pathWithinApplication();
+        boolean restoring = authorization == null
+                && "GET".equals(request.getMethod())
+                && SESSION_PATH.matches(path)
+                && "1".equals(request.getHeader(AdminSessionCookie.RESTORE_HEADER));
+        String token = restoring ? cookieToken(request) : bearerToken(authorization);
+        AuthenticatedAdminSession session = Optional.ofNullable(token)
+                .map(EmailOtpService::hashTicket)
+                .flatMap(hash -> sessions.flatMap(repository -> repository.findAuthenticatedByTokenHash(hash)))
                 .orElse(null);
 
         if (session == null) {
+            boolean loggingOut = "POST".equals(request.getMethod()) && LOGOUT_PATH.matches(path);
+            if (loggingOut || (restoring && token != null)) {
+                response.addHeader(HttpHeaders.SET_COOKIE, sessionCookie.clear(request));
+            }
             reject(response);
             return;
         }
 
         request.setAttribute(SESSION_ATTRIBUTE, session);
+        if (restoring) {
+            request.setAttribute(RESTORED_TOKEN_ATTRIBUTE, token);
+        }
         filterChain.doFilter(request, response);
+    }
+
+    private static String cookieToken(HttpServletRequest request) {
+        var cookie = WebUtils.getCookie(request, AdminSessionCookie.NAME);
+        return cookie != null && TOKEN.matcher(cookie.getValue()).matches() ? cookie.getValue() : null;
+    }
+
+    private static String bearerToken(String authorization) {
+        if (authorization == null) {
+            return null;
+        }
+        var bearer = BEARER_TOKEN.matcher(authorization);
+        return bearer.matches() ? bearer.group(1) : null;
     }
 
     private static void reject(HttpServletResponse response) {

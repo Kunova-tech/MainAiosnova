@@ -1,4 +1,4 @@
-import { ApiError, apiRequest, refreshSession } from '@/services/httpClient'
+import { ApiError, apiRequest } from '@/services/httpClient'
 import { useAuthStore } from '@/stores/authStore'
 import type {
   ForgotPasswordRequest,
@@ -101,14 +101,10 @@ type MainSessionResponse = {
   adminUserId: number
   email: string
   expiresAt: string
+  sessionToken?: string
 }
 
-export async function fetchMainSessionUser(sessionToken: string) {
-  const admin = await apiRequest<MainSessionResponse>('/main-api/auth/session', {
-    bearerToken: sessionToken,
-    cache: 'no-store',
-  })
-
+function toMainSessionUser(admin: MainSessionResponse) {
   return {
     id: String(admin.adminUserId),
     email: admin.email,
@@ -116,6 +112,14 @@ export async function fetchMainSessionUser(sessionToken: string) {
     mfaEnabled: true,
     profileComplete: true,
   }
+}
+
+export async function fetchMainSessionUser(sessionToken: string) {
+  const admin = await apiRequest<MainSessionResponse>('/main-api/auth/session', {
+    bearerToken: sessionToken,
+    cache: 'no-store',
+  })
+  return toMainSessionUser(admin)
 }
 
 export async function verifyMfa({ mfaTicket, code }: MfaVerifyRequest): Promise<void> {
@@ -249,13 +253,19 @@ export async function disableMfa(code: string) {
   return data
 }
 
-export async function hydrateSession(): Promise<void> {
+export async function hydrateMainSession(): Promise<void> {
   const store = useAuthStore.getState()
-  if (store.accessToken) {
+  try {
+    const session = await apiRequest<MainSessionResponse>('/main-api/auth/session', {
+      headers: { 'X-Main-Session-Restore': '1' },
+      cache: 'no-store',
+    })
+    if (session.sessionToken) {
+      store.setSession(session.sessionToken, toMainSessionUser(session))
+    }
+  } catch {
+    store.clearSession()
+  } finally {
     store.setHydrated(true)
-    return
   }
-
-  await refreshSession()
-  useAuthStore.getState().setHydrated(true)
 }

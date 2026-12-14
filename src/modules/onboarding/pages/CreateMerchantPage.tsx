@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Alert } from '@/components/ui/Alert'
 import { FormField } from '@/components/ui/FormField'
@@ -17,25 +17,34 @@ export function CreateMerchantPage() {
   const [draft, setDraft] = useState<OrganizationDraft>({ groups: [], independentCompanies: [] })
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const inFlight = useRef(false)
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (inFlight.current) return
+
     const form = new FormData(event.currentTarget)
     const read = (name: string) => String(form.get(name) ?? '')
 
+    inFlight.current = true
     setError('')
     setSubmitting(true)
     try {
-      await onboardingApi.create({
+      const request = await onboardingApi.create({
         merchantName: read('merchantName'),
         owner: { fullName: read('ownerName'), email: read('ownerEmail'), phone: read('ownerPhone') },
         groups: draft.groups.map(({ name, companies }) => ({ name, companies: companies.map(toCompanyDraft) })),
         independentCompanies: draft.independentCompanies.map(toCompanyDraft),
       })
-      navigate('/onboarding/requests', { replace: true })
+      navigate('/onboarding/requests', {
+        replace: true,
+        state: { pendingRequestId: request.status === 'PENDING' ? request.requestId : undefined },
+      })
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not create the onboarding request.')
       setSubmitting(false)
+    } finally {
+      inFlight.current = false
     }
   }
 
