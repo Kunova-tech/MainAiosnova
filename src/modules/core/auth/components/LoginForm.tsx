@@ -1,45 +1,44 @@
-import { useState, useEffect, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Alert } from '@/components/ui/Alert'
 import { Button } from '@/components/ui/Button'
 import { FormField } from '@/components/ui/FormField'
 import { TextField } from '@/components/ui/TextField'
-import { useTranslation } from 'react-i18next'
 import { SocialAuthButtons } from '@/modules/core/auth/components/SocialAuthButtons'
 import { useLogin } from '@/modules/core/auth/hooks/useLogin'
 import { readRememberedLogin } from '@/modules/core/auth/utils/rememberedLogin'
 import './LoginForm.css'
 
-/**
- * Email sign-in only.
- *
- * The mobile flow (method tabs + dial-code picker + phone OTP) was removed.
- * The service layer still accepts an optional `phone` payload in
- * `authService.requestLoginTac` - that is the API contract and is kept.
- */
 export function LoginForm() {
-  const { handleRequestTac, handleVerifyTac, isSubmitting, error, message } = useLogin()
+  const {
+    hasChallenge,
+    isSubmitting,
+    error,
+    message,
+    resetChallenge,
+    handleRequestTac,
+    handleVerifyTac,
+  } = useLogin()
   const { t } = useTranslation()
-  const [remembered] = useState(readRememberedLogin)
-  const [email, setEmail] = useState(remembered?.email ?? 'demo@aios.dev')
+
+  const [email, setEmail] = useState(() => readRememberedLogin()?.email ?? '')
   const [tac, setTac] = useState('')
-  const [tacSent, setTacSent] = useState(false)
   const [sendingTac, setSendingTac] = useState(false)
   const [fieldErrors, setFieldErrors] = useState({ email: '', code: '' })
+  const [resendCooldown, setResendCooldown] = useState(0)
+  const [resendAvailableAt, setResendAvailableAt] = useState(0)
 
   const emailError = !email.trim()
     ? t('auth.emailRequired')
     : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
       ? t('auth.emailInvalid')
       : ''
-  const canSendOtp = !emailError
 
-  const [resendCooldown, setResendCooldown] = useState(0)
-  const [resendAvailableAt, setResendAvailableAt] = useState(0)
+  const busy = sendingTac || isSubmitting
+  const cooldownLabel = `${Math.floor(resendCooldown / 60)}m ${resendCooldown % 60}s`
 
   useEffect(() => {
-    if (!resendAvailableAt) {
-      return
-    }
+    if (!resendAvailableAt) return
 
     function updateCountdown() {
       setResendCooldown(
@@ -48,42 +47,50 @@ export function LoginForm() {
     }
 
     updateCountdown()
-    const timer = setInterval(updateCountdown, 1000)
-    return () => clearInterval(timer)
+    const timer = window.setInterval(updateCountdown, 1000)
+    return () => window.clearInterval(timer)
   }, [resendAvailableAt])
 
-  const cooldownLabel =
-    `${Math.floor(resendCooldown / 60)}m ${resendCooldown % 60}s`
-
   async function sendTac() {
-  if (!canSendOtp || sendingTac || isSubmitting || resendCooldown > 0) {
-    return
-  }
+    if (emailError || busy || resendCooldown > 0) return
 
-  setSendingTac(true)
-  const result = await handleRequestTac({ email })
-  setSendingTac(false)
+    setSendingTac(true)
+    try {
+      const result = await handleRequestTac({ email })
+      if (!result) return
 
-  if (result) {
-    const seconds = result.resendCooldown ?? 60
-    setResendCooldown(seconds)
-    setResendAvailableAt(Date.now() + seconds * 1000)
+      const seconds = result.resendCooldown ?? 60
+      setResendCooldown(seconds)
+      setResendAvailableAt(Date.now() + seconds * 1000)
 
-    if (result.sent) {
-      setTacSent(true)
+      if (result.sent) {
+        setTac('')
+        setFieldErrors({ email: '', code: '' })
+      }
+    } finally {
+      setSendingTac(false)
     }
   }
-}
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (busy || !hasChallenge) return
+
     const nextErrors = {
       email: emailError,
-      code: tac.trim() ? '' : t('auth.emailCodeRequired'),
+      code: !tac
+        ? t('auth.emailCodeRequired')
+        : !/^[0-9]{6}$/.test(tac)
+          ? 'Enter the 6-digit email verification code.'
+          : '',
     }
+
     setFieldErrors(nextErrors)
     if (nextErrors.email || nextErrors.code) return
-    await handleVerifyTac({ email, code: tac })
+
+    if (await handleVerifyTac(tac)) {
+      setTac('')
+    }
   }
 
   return (
@@ -91,19 +98,17 @@ export function LoginForm() {
       <form
         className="login-form__form"
         noValidate
-        onInvalidCapture={(event) => {
-          event.preventDefault()
-          setFieldErrors({
-            email: emailError,
-            code: tac.trim() ? '' : t('auth.emailCodeRequired'),
-          })
-        }}
         onSubmit={(event) => void handleSubmit(event)}
       >
         {error ? <Alert variant="error">{error}</Alert> : null}
-        <p className="login-form__demo-hint">Mock login: demo@aios.dev · OTP: 123456. Click Send OTP first.</p>
         {message ? <p role="status">{message}</p> : null}
-        <FormField label={t('auth.email')} htmlFor="login-email" error={fieldErrors.email} className={fieldErrors.email ? 'login-form__field--error' : ''}>
+
+        <FormField
+          label={t('auth.email')}
+          htmlFor="login-email"
+          error={fieldErrors.email}
+          className={fieldErrors.email ? 'login-form__field--error' : ''}
+        >
           <TextField
             id="login-email"
             name="email"
@@ -114,14 +119,22 @@ export function LoginForm() {
             hasError={Boolean(fieldErrors.email)}
             aria-invalid={Boolean(fieldErrors.email)}
             aria-describedby={fieldErrors.email ? 'login-email-error' : undefined}
+            disabled={busy}
             onChange={(event) => {
               setEmail(event.target.value)
-              if (fieldErrors.email) setFieldErrors((current) => ({ ...current, email: '' }))
+              setTac('')
+              setFieldErrors({ email: '', code: '' })
+              resetChallenge()
             }}
-            disabled={isSubmitting}
           />
         </FormField>
-        <FormField label={t('auth.emailCode')} htmlFor="login-tac" error={fieldErrors.code} className={fieldErrors.code ? 'login-form__field--error' : ''}>
+
+        <FormField
+          label={t('auth.emailCode')}
+          htmlFor="login-tac"
+          error={fieldErrors.code}
+          className={fieldErrors.code ? 'login-form__field--error' : ''}
+        >
           <div className="login-form__tac">
             <TextField
               id="login-tac"
@@ -133,23 +146,33 @@ export function LoginForm() {
               hasError={Boolean(fieldErrors.code)}
               aria-invalid={Boolean(fieldErrors.code)}
               aria-describedby={fieldErrors.code ? 'login-tac-error' : undefined}
-              disabled={isSubmitting}
+              disabled={busy}
               onChange={(event) => {
                 setTac(event.target.value.replace(/\D/g, '').slice(0, 6))
-                if (fieldErrors.code) setFieldErrors((current) => ({ ...current, code: '' }))
+                if (fieldErrors.code) {
+                  setFieldErrors((current) => ({ ...current, code: '' }))
+                }
               }}
             />
+
             <button
               type="button"
               className="login-form__tac-send"
               onClick={() => void sendTac()}
-              disabled={sendingTac || isSubmitting || !canSendOtp || resendCooldown > 0}
+              disabled={busy || Boolean(emailError) || resendCooldown > 0}
             >
-              {sendingTac ? t('auth.sendingTac') : resendCooldown > 0 ? `Resend OTP in ${cooldownLabel}` : tacSent ? t('auth.resendTac') : t('auth.sendTac')}
+              {sendingTac
+                ? t('auth.sendingTac')
+                : resendCooldown > 0
+                  ? `Resend OTP in ${cooldownLabel}`
+                  : hasChallenge
+                    ? t('auth.resendTac')
+                    : t('auth.sendTac')}
             </button>
           </div>
         </FormField>
-        <Button type="submit" fullWidth size="lg" disabled={isSubmitting}>
+
+        <Button type="submit" fullWidth size="lg" disabled={busy || !hasChallenge}>
           {isSubmitting ? t('auth.signingIn') : t('auth.signInButton')}
         </Button>
       </form>
@@ -157,7 +180,10 @@ export function LoginForm() {
       <div className="login-form__divider">
         <span>{t('auth.orSignInWith')}</span>
       </div>
-      <SocialAuthButtons />
+
+      <fieldset disabled style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+        <SocialAuthButtons />
+      </fieldset>
     </div>
   )
 }

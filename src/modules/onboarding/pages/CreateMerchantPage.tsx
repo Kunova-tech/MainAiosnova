@@ -79,7 +79,8 @@ export function CreateMerchantPage() {
           {error && <Alert variant="error">{error}</Alert>}
           <footer className="onboarding-form-footer">
             <p className="onboarding-draft-summary" aria-live="polite">
-              Local mock · {draft.groups.length} {draft.groups.length === 1 ? 'group' : 'groups'}, {companyCount} {companyCount === 1 ? 'company' : 'companies'}
+              {draft.groups.length} {draft.groups.length === 1 ? 'group' : 'groups'},
+              {' '}{companyCount} {companyCount === 1 ? 'company' : 'companies'}
             </p>
             <div className="onboarding-form-actions">
               <Link className="ui-button ui-button--md ui-glass-button" to="/onboarding/requests">Cancel</Link>
