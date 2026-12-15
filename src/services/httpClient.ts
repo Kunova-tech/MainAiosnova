@@ -33,6 +33,7 @@ function getCsrfToken() {
 
 type RequestOptions = {
   method?: string
+  headers?: HeadersInit
   body?: unknown
   auth?: boolean
   csrf?: boolean
@@ -87,7 +88,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   await ensureMocking()
   options.signal?.throwIfAborted()
   const { method = 'GET', body, auth = false, csrf = false, skipRefresh = false, cache, signal } = options
-  const headers = new Headers()
+  const headers = new Headers(options.headers)
 
   if (body !== undefined) {
     headers.set('Content-Type', 'application/json')

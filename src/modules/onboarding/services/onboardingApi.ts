@@ -28,6 +28,21 @@ export type OnboardingSubmissionResult = {
   aiosnovaMerchantId: string | null
 }
 
+export type OwnerInvitationStatus = {
+  merchantId: string
+  invitationStatus: string
+  expiresAt: string | null
+  invitationExpired: boolean
+  ownerActivated: boolean
+  canResend: boolean
+}
+
+export type OwnerInvitationResendResult = {
+  merchantId: string
+  invitationId: string
+  invitationStatus: 'pending' | 'sent'
+}
+
 function normalizeCompany({ code, name }: CompanyDraft): CompanyDraft {
   return { code: code.trim(), name: name.trim() }
 }
@@ -112,6 +127,22 @@ export const onboardingApi = {
         auth: true,
         skipRefresh: true,
       },
+    )
+  },
+  getOwnerInvitationStatus(
+    requestId: string,
+    signal?: AbortSignal,
+  ): Promise<OwnerInvitationStatus> {
+    return apiRequest<OwnerInvitationStatus>(
+      `${REQUESTS_PATH}/${encodeURIComponent(requestId)}/owner-invitation`,
+      { auth: true, skipRefresh: true, cache: 'no-store', signal },
+    )
+  },
+
+  resendOwnerInvitation(requestId: string): Promise<OwnerInvitationResendResult> {
+    return apiRequest<OwnerInvitationResendResult>(
+      `${REQUESTS_PATH}/${encodeURIComponent(requestId)}/owner-invitation/resend`,
+      { method: 'POST', auth: true, skipRefresh: true },
     )
   },
 }

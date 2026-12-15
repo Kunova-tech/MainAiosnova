@@ -3,6 +3,7 @@ package com.aiosnova.mainaios.onboarding;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 
 import com.aiosnova.mainaios.onboarding.MerchantOnboardingRequestRepository.StoredOnboardingRequest;
 import org.slf4j.Logger;
@@ -22,133 +23,215 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @Profile("database")
-@ConditionalOnProperty(
-        prefix = "app.aiosnova.onboarding",
-        name = "enabled",
-        havingValue = "true"
-)
+@ConditionalOnProperty(prefix = "app.aiosnova.onboarding", name = "enabled", havingValue = "true")
 public class AiosnovaOnboardingService {
 
-    private static final Logger log = LoggerFactory.getLogger(AiosnovaOnboardingService.class);
+        private static final Logger log = LoggerFactory.getLogger(AiosnovaOnboardingService.class);
 
-    private final MerchantOnboardingRequestRepository repository;
-    private final RestClient client;
-    private final String onboardingPath;
+        private final MerchantOnboardingRequestRepository repository;
+        private final RestClient client;
+        private final String onboardingPath;
 
-    public AiosnovaOnboardingService(
-            MerchantOnboardingRequestRepository repository,
-            @Value("${app.aiosnova.onboarding.base-url}") String baseUrl,
-            @Value("${app.aiosnova.onboarding.path}") String onboardingPath,
-            @Value("${app.aiosnova.onboarding.service-token}") String serviceToken
-    ) {
-        this.repository = repository;
-        this.onboardingPath = onboardingPath;
+        public AiosnovaOnboardingService(
+                        MerchantOnboardingRequestRepository repository,
+                        @Value("${app.aiosnova.onboarding.base-url}") String baseUrl,
+                        @Value("${app.aiosnova.onboarding.path}") String onboardingPath,
+                        @Value("${app.aiosnova.onboarding.service-token}") String serviceToken) {
+                this.repository = repository;
+                this.onboardingPath = onboardingPath;
 
-        HttpClient httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
-                .build();
+                HttpClient httpClient = HttpClient.newBuilder()
+                                .connectTimeout(Duration.ofSeconds(5))
+                                .build();
 
-        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
-        requestFactory.setReadTimeout(Duration.ofSeconds(15));
+                JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+                requestFactory.setReadTimeout(Duration.ofSeconds(15));
 
-        this.client = RestClient.builder()
-                .baseUrl(baseUrl)
-                .requestFactory(requestFactory)
-                .defaultHeaders(headers -> headers.setBearerAuth(serviceToken))
-                .build();
+                this.client = RestClient.builder()
+                                .baseUrl(baseUrl)
+                                .requestFactory(requestFactory)
+                                .defaultHeaders(headers -> headers.setBearerAuth(serviceToken))
+                                .build();
 
-        log.info("AIOSNova onboarding target: baseUrl={}, path={}", baseUrl, onboardingPath);
-    }
-
-    public SubmissionResult submit(String requestId) {
-        StoredOnboardingRequest stored = findRequest(requestId);
-
-        if ("COMPLETED".equals(stored.status()) && stored.aiosnovaMerchantId() != null) {
-            return toResult(stored);
+                log.info("AIOSNova onboarding target: baseUrl={}, path={}", baseUrl, onboardingPath);
         }
 
-        if (!"PENDING".equals(stored.status()) || stored.aiosnovaMerchantId() != null) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT, "Onboarding request is not pending"
-            );
+        public SubmissionResult submit(String requestId) {
+                StoredOnboardingRequest stored = findRequest(requestId);
+
+                if ("COMPLETED".equals(stored.status()) && stored.aiosnovaMerchantId() != null) {
+                        return toResult(stored);
+                }
+
+                if (!"PENDING".equals(stored.status()) || stored.aiosnovaMerchantId() != null) {
+                        throw new ResponseStatusException(
+                                        HttpStatus.CONFLICT, "Onboarding request is not pending");
+                }
+
+                AiosNovaOnboardingResponse response;
+                try {
+                        response = client.post()
+                                        .uri(onboardingPath)
+                                        .header("Idempotency-Key", stored.requestId())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .body(stored.payloadJson().getBytes(StandardCharsets.UTF_8))
+                                        .retrieve()
+                                        .body(AiosNovaOnboardingResponse.class);
+                } catch (ResourceAccessException exception) {
+                        Throwable transport = exception.getCause();
+                        Throwable root = exception.getMostSpecificCause();
+
+                        log.warn(
+                                        "AIOSNova onboarding I/O failure: requestId={}, transport={}, "
+                                                        + "transportDetail={}, rootCause={}, rootDetail={}",
+                                        stored.requestId(),
+                                        transport == null ? "unknown" : transport.getClass().getSimpleName(),
+                                        transport == null ? null : transport.getMessage(),
+                                        root.getClass().getSimpleName(),
+                                        root.getMessage());
+
+                        // AIOSNova may have completed the request before the connection failed.
+                        return toResult(findRequest(stored.requestId()));
+                } catch (RestClientResponseException exception) {
+                        if (exception.getStatusCode().value() == 409) {
+                                throw new ResponseStatusException(
+                                                HttpStatus.CONFLICT, "AIOSNova reported an onboarding conflict");
+                        }
+                        throw new ResponseStatusException(
+                                        HttpStatus.BAD_GATEWAY, "AIOSNova rejected the onboarding request");
+                } catch (RestClientException exception) {
+                        throw new ResponseStatusException(
+                                        HttpStatus.BAD_GATEWAY, "Unable to read the AIOSNova onboarding response");
+                }
+
+                if (response == null || response.merchantId() == null || response.merchantId().isBlank()) {
+                        throw new ResponseStatusException(
+                                        HttpStatus.BAD_GATEWAY, "AIOSNova response is missing merchantId");
+                }
+
+                String merchantId = response.merchantId();
+
+                if (!repository.markCompleted(stored.requestId(), merchantId)) {
+                        StoredOnboardingRequest current = findRequest(stored.requestId());
+                        if (!"COMPLETED".equals(current.status())
+                                        || !merchantId.equals(current.aiosnovaMerchantId())) {
+                                throw new ResponseStatusException(
+                                                HttpStatus.CONFLICT,
+                                                "Stored onboarding result does not match AIOSNova");
+                        }
+                        return toResult(current);
+                }
+
+                return new SubmissionResult(stored.requestId(), "COMPLETED", merchantId);
         }
 
-        AiosNovaOnboardingResponse response;
-        try {
-            response = client.post()
-                    .uri(onboardingPath)
-                    .header("Idempotency-Key", stored.requestId())
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(stored.payloadJson().getBytes(StandardCharsets.UTF_8))
-                    .retrieve()
-                    .body(AiosNovaOnboardingResponse.class);
-        } catch (ResourceAccessException exception) {
-            Throwable transport = exception.getCause();
-            Throwable root = exception.getMostSpecificCause();
-
-            log.warn(
-                    "AIOSNova onboarding I/O failure: requestId={}, transport={}, "
-                            + "transportDetail={}, rootCause={}, rootDetail={}",
-                    stored.requestId(),
-                    transport == null ? "unknown" : transport.getClass().getSimpleName(),
-                    transport == null ? null : transport.getMessage(),
-                    root.getClass().getSimpleName(),
-                    root.getMessage()
-            );
-
-            // AIOSNova may have completed the request before the connection failed.
-            return toResult(findRequest(stored.requestId()));
-        } catch (RestClientResponseException exception) {
-            if (exception.getStatusCode().value() == 409) {
-                throw new ResponseStatusException(
-                        HttpStatus.CONFLICT, "AIOSNova reported an onboarding conflict"
-                );
-            }
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_GATEWAY, "AIOSNova rejected the onboarding request"
-            );
-        } catch (RestClientException exception) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_GATEWAY, "Unable to read the AIOSNova onboarding response"
-            );
+        private StoredOnboardingRequest findRequest(String requestId) {
+                return repository.findByRequestId(requestId)
+                                .orElseThrow(() -> new ResponseStatusException(
+                                                HttpStatus.NOT_FOUND, "Onboarding request not found"));
         }
 
-        if (response == null || response.merchantId() == null || response.merchantId().isBlank()) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_GATEWAY, "AIOSNova response is missing merchantId"
-            );
+        private static SubmissionResult toResult(StoredOnboardingRequest request) {
+                return new SubmissionResult(
+                                request.requestId(), request.status(), request.aiosnovaMerchantId());
         }
 
-        String merchantId = response.merchantId();
+        public OwnerInvitationStatus getOwnerInvitationStatus(String requestId) {
+                String merchantId = requireCompletedMerchantId(requestId);
 
-        if (!repository.markCompleted(stored.requestId(), merchantId)) {
-            StoredOnboardingRequest current = findRequest(stored.requestId());
-            if (!"COMPLETED".equals(current.status())
-                    || !merchantId.equals(current.aiosnovaMerchantId())) {
-                throw new ResponseStatusException(
-                        HttpStatus.CONFLICT, "Stored onboarding result does not match AIOSNova"
-                );
-            }
-            return toResult(current);
+                OwnerInvitationStatus result;
+                try {
+                        result = client.get()
+                                        .uri(onboardingPath + "/{merchantId}/owner-invitation", merchantId)
+                                        .retrieve()
+                                        .body(OwnerInvitationStatus.class);
+                } catch (RestClientResponseException exception) {
+                        if (exception.getStatusCode().value() == 404) {
+                                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Owner invitation not found");
+                        }
+                        throw new ResponseStatusException(
+                                        HttpStatus.BAD_GATEWAY, "AIOSNova rejected the invitation status request");
+                } catch (RestClientException exception) {
+                        throw new ResponseStatusException(
+                                        HttpStatus.BAD_GATEWAY, "Unable to read the AIOSNova invitation status");
+                }
+
+                if (result == null || !merchantId.equals(result.merchantId())) {
+                        throw new ResponseStatusException(
+                                        HttpStatus.BAD_GATEWAY, "AIOSNova returned an invalid invitation status");
+                }
+
+                return result;
         }
 
-        return new SubmissionResult(stored.requestId(), "COMPLETED", merchantId);
-    }
+        public OwnerInvitationResendResult resendOwnerInvitation(String requestId) {
+                String merchantId = requireCompletedMerchantId(requestId);
 
-    private StoredOnboardingRequest findRequest(String requestId) {
-        return repository.findByRequestId(requestId)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Onboarding request not found"
-                ));
-    }
+                OwnerInvitationResendResult result;
+                try {
+                        result = client.post()
+                                        .uri(onboardingPath + "/{merchantId}/owner-invitation/resend", merchantId)
+                                        .retrieve()
+                                        .body(OwnerInvitationResendResult.class);
+                } catch (RestClientResponseException exception) {
+                        if (exception.getStatusCode().value() == 404) {
+                                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Owner invitation not found");
+                        }
+                        if (exception.getStatusCode().value() == 409) {
+                                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                                "Owner invitation cannot be resent");
+                        }
+                        throw new ResponseStatusException(
+                                        HttpStatus.BAD_GATEWAY, "AIOSNova rejected the invitation resend request");
+                } catch (RestClientException exception) {
+                        throw new ResponseStatusException(
+                                        HttpStatus.BAD_GATEWAY, "Unable to confirm the AIOSNova invitation resend");
+                }
 
-    private static SubmissionResult toResult(StoredOnboardingRequest request) {
-        return new SubmissionResult(
-                request.requestId(), request.status(), request.aiosnovaMerchantId()
-        );
-    }
+                if (result == null
+                                || !merchantId.equals(result.merchantId())
+                                || result.invitationId() == null
+                                || result.invitationId().isBlank()
+                                || !("pending".equals(result.invitationStatus())
+                                                || "sent".equals(result.invitationStatus()))) {
+                        throw new ResponseStatusException(
+                                        HttpStatus.BAD_GATEWAY,
+                                        "AIOSNova returned an invalid invitation resend result");
+                }
 
-    public record AiosNovaOnboardingResponse(String merchantId) {}
+                return result;
+        }
 
-    public record SubmissionResult(String requestId, String status, String aiosnovaMerchantId) {}
+        private String requireCompletedMerchantId(String requestId) {
+                StoredOnboardingRequest stored = findRequest(requestId);
+                String merchantId = stored.aiosnovaMerchantId();
+
+                if (!"COMPLETED".equals(stored.status()) || merchantId == null || merchantId.isBlank()) {
+                        throw new ResponseStatusException(
+                                        HttpStatus.CONFLICT, "Onboarding request is not completed");
+                }
+
+                return merchantId;
+        }
+
+        public record OwnerInvitationResendResult(
+                        String merchantId,
+                        String invitationId,
+                        String invitationStatus) {
+        }
+
+        public record OwnerInvitationStatus(
+                        String merchantId,
+                        String invitationStatus,
+                        Instant expiresAt,
+                        boolean invitationExpired,
+                        boolean ownerActivated,
+                        boolean canResend) {
+        }
+
+        public record AiosNovaOnboardingResponse(String merchantId) {
+        }
+
+        public record SubmissionResult(String requestId, String status, String aiosnovaMerchantId) {
+        }
 }

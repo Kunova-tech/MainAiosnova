@@ -182,6 +182,15 @@ export function IconSend(props: IconProps) {
   )
 }
 
+export function IconPaperPlane(props: IconProps) {
+  return (
+    <IconSvg {...props}>
+      <path d="M21 3 15 21l-4.2-7.8L3 9l18-6Z" />
+      <path d="m10.8 13.2 5.7-5.7" />
+    </IconSvg>
+  )
+}
+
 export function IconPaperclip(props: IconProps) {
   return (
     <IconSvg {...props}>

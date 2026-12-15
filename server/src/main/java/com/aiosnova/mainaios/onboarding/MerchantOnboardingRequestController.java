@@ -39,7 +39,7 @@ public class MerchantOnboardingRequestController {
             return unauthorized();
         }
 
-        CreatedOnboardingRequest request = service.createPending(session.adminUserId(), payload);
+        CreatedOnboardingRequest request = service.create(session.adminUserId(), payload);
         return ResponseEntity.status(HttpStatus.CREATED).body(request);
     }
 

@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import com.aiosnova.mainaios.auth.AdminSessionIssuer.AuthenticatedSession;
 import com.aiosnova.mainaios.auth.EmailOtpService.MfaNextStep;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -35,15 +36,18 @@ public class AuthController {
     private final EmailOtpService emailOtpService;
     private final TotpSetupService totpSetupService;
     private final TotpLoginService totpLoginService;
+    private final AdminSessionCookie sessionCookie;
 
     public AuthController(
             EmailOtpService emailOtpService,
             TotpSetupService totpSetupService,
-            TotpLoginService totpLoginService
+            TotpLoginService totpLoginService,
+            AdminSessionCookie sessionCookie
     ) {
         this.emailOtpService = emailOtpService;
         this.totpSetupService = totpSetupService;
         this.totpLoginService = totpLoginService;
+        this.sessionCookie = sessionCookie;
     }
 
     @PostMapping("/login/tac/send")
@@ -94,7 +98,8 @@ public class AuthController {
     @PostMapping("/mfa/setup/confirm")
     public ResponseEntity<AuthenticatedSession> confirmMfaSetup(
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, defaultValue = "") String authorization,
-            @Valid @RequestBody MfaSetupConfirmRequest request
+            @Valid @RequestBody MfaSetupConfirmRequest request,
+            HttpServletRequest httpRequest
     ) {
         var bearer = BEARER_TICKET.matcher(authorization);
         if (!bearer.matches()) {
@@ -104,13 +109,15 @@ public class AuthController {
         AuthenticatedSession session = totpSetupService.confirm(bearer.group(1), request.code());
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.SET_COOKIE, sessionCookie.issue(httpRequest, session))
                 .body(session);
     }
 
     @PostMapping("/mfa/verify")
     public ResponseEntity<AuthenticatedSession> verifyMfa(
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, defaultValue = "") String authorization,
-            @Valid @RequestBody MfaVerifyRequest request
+            @Valid @RequestBody MfaVerifyRequest request,
+            HttpServletRequest httpRequest
     ) {
         var bearer = BEARER_TICKET.matcher(authorization);
         if (!bearer.matches()) {
@@ -120,6 +127,7 @@ public class AuthController {
         AuthenticatedSession session = totpLoginService.login(bearer.group(1), request.code());
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.SET_COOKIE, sessionCookie.issue(httpRequest, session))
                 .body(session);
     }
 

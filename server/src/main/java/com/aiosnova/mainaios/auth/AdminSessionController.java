@@ -4,6 +4,8 @@ import java.time.Instant;
 import java.util.Optional;
 
 import com.aiosnova.mainaios.auth.AdminSessionRepository.AuthenticatedAdminSession;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -17,9 +19,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdminSessionController {
 
     private final Optional<AdminSessionRepository> sessions;
+    private final AdminSessionCookie sessionCookie;
 
-    public AdminSessionController(Optional<AdminSessionRepository> sessions) {
+    public AdminSessionController(Optional<AdminSessionRepository> sessions, AdminSessionCookie sessionCookie) {
         this.sessions = sessions;
+        this.sessionCookie = sessionCookie;
     }
 
     @GetMapping("/api/auth/session")
@@ -27,7 +31,9 @@ public class AdminSessionController {
             @RequestAttribute(
                     name = AdminSessionAuthenticationFilter.SESSION_ATTRIBUTE,
                     required = false
-            ) AuthenticatedAdminSession session
+            ) AuthenticatedAdminSession session,
+            @RequestAttribute(name = AdminSessionAuthenticationFilter.RESTORED_TOKEN_ATTRIBUTE,
+                    required = false) String restoredToken
     ) {
         if (session == null) {
             return unauthorized();
@@ -38,7 +44,8 @@ public class AdminSessionController {
                 .body(new SessionResponse(
                         session.adminUserId(),
                         session.email(),
-                        session.expiresAt()
+                        session.expiresAt(),
+                        restoredToken
                 ));
     }
 
@@ -47,7 +54,8 @@ public class AdminSessionController {
             @RequestAttribute(
                     name = AdminSessionAuthenticationFilter.SESSION_ATTRIBUTE,
                     required = false
-            ) AuthenticatedAdminSession session
+            ) AuthenticatedAdminSession session,
+            HttpServletRequest request
     ) {
         if (session == null) {
             return unauthorized();
@@ -57,11 +65,11 @@ public class AdminSessionController {
                 .map(repository -> repository.revokeAuthenticatedSession(session.sessionId()))
                 .orElse(false);
 
-        if (!revoked) {
-            return unauthorized();
-        }
-
-        return ResponseEntity.noContent()
+        var response = revoked ? ResponseEntity.noContent()
+                : ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                        .header(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+        return response
+                .header(HttpHeaders.SET_COOKIE, sessionCookie.clear(request))
                 .cacheControl(CacheControl.noStore())
                 .build();
     }
@@ -73,5 +81,10 @@ public class AdminSessionController {
                 .build();
     }
 
-    public record SessionResponse(long adminUserId, String email, Instant expiresAt) {}
+    public record SessionResponse(
+            long adminUserId,
+            String email,
+            Instant expiresAt,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String sessionToken
+    ) {}
 }
