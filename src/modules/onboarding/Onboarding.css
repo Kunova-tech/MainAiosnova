@@ -166,6 +166,11 @@
   box-shadow: 0 0 0 3px var(--color-focus-ring);
 }
 
+:is(.onboarding-merchant-details, .onboarding-dialog-body) .ui-text-field.ui-text-field--error {
+  border-color: var(--color-danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-danger) 18%, transparent);
+}
+
 .onboarding-form-section h2 {
   font-size: var(--text-lg);
 }
@@ -301,6 +306,10 @@
 }
 
 @media (min-width: 761px) {
+  .app-shell--single-link .app-shell__main:has(.onboarding-requests-panel) {
+    --table-frame-inset: var(--space-3);
+  }
+
   .app-shell--single-link .app-shell__main:has(> .onboarding-page--form) {
     padding-block-end: var(--space-3);
   }

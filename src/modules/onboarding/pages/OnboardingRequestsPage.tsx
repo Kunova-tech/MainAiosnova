@@ -131,7 +131,11 @@ export function OnboardingRequestsPage() {
 
       setRequests((current) => current?.map((request) =>
         request.requestId === requestId
-          ? { ...request, status: result.status }
+          ? {
+            ...request,
+            status: result.status,
+            aiosnovaMerchantId: result.aiosnovaMerchantId,
+          }
           : request,
       ) ?? null)
 
@@ -193,14 +197,14 @@ export function OnboardingRequestsPage() {
         </thead>
 
         <tbody>
-          {requests?.length ? requests.map(({ requestId, payload, status }) => {
+          {requests?.length ? requests.map(({ requestId, merchantName, ownerEmail, status }) => {
             const submission = submissions[requestId]
             const pendingAfterCreate = status === 'PENDING' && state?.pendingRequestId === requestId && !submission
 
             return (
               <tr key={requestId}>
-                <td>{payload.merchantName}</td>
-                <td>{payload.owner.email}</td>
+                <td>{merchantName}</td>
+                <td>{ownerEmail}</td>
                 <td>
                   <span className="onboarding-request-status">{status}</span>
                 </td>
@@ -211,7 +215,7 @@ export function OnboardingRequestsPage() {
                         type="button"
                         disabled={submission?.submitting}
                         aria-busy={submission?.submitting}
-                        label={`${submission?.submitting ? 'Submitting to AIOSNova' : 'Submit to AIOSNova'}: ${payload.merchantName}`}
+                        label={`${submission?.submitting ? 'Submitting to AIOSNova' : 'Submit to AIOSNova'}: ${merchantName}`}
                         onClick={() => void handleSubmit(requestId)}
                       >
                         <IconPaperPlane aria-hidden="true" />
@@ -221,7 +225,7 @@ export function OnboardingRequestsPage() {
                     {status === 'COMPLETED' && (
                       <ResendOwnerInvitationAction
                         requestId={requestId}
-                        merchantName={payload.merchantName}
+                        merchantName={merchantName}
                       />
                     )}
                     {submission?.message && (

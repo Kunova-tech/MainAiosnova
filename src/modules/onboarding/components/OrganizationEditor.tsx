@@ -3,7 +3,7 @@ import { FormField } from '@/components/ui/FormField'
 import { GlassButton } from '@/components/ui/GlassButton'
 import { GlassFormDialog } from '@/components/ui/GlassFormDialog'
 import { TextField } from '@/components/ui/TextField'
-import type { CompanyDraft } from '../services/onboardingApi'
+import { organizationFieldError, type CompanyDraft } from '../services/onboardingApi'
 
 type CompanyEntry = CompanyDraft & { id: string }
 type GroupEntry = { id: string; name: string; companies: CompanyEntry[] }
@@ -54,13 +54,35 @@ function companyRows(companies: CompanyEntry[]) {
   return companies.map(({ id, name, code }) => ({ id, name, detail: code }))
 }
 
-export function OrganizationEditor({ draft, onChange }: {
+function editorErrors(dialog: OrganizationDialog | null, draft: OrganizationDraft) {
+  if (dialog?.kind === 'group') {
+    const others = draft.groups.filter(group => group.id !== dialog.id)
+    return {
+      name: organizationFieldError(dialog.name, 'Group name', new Set(others.map(group => group.name.trim().toLowerCase()))),
+      code: '',
+    }
+  }
+  if (dialog?.kind === 'company') {
+    const others = [...draft.groups.flatMap(group => group.companies), ...draft.independentCompanies]
+      .filter(company => company.id !== dialog.id)
+    return {
+      name: organizationFieldError(dialog.name, 'Company name', new Set(others.map(company => company.name.trim().toLowerCase()))),
+      code: organizationFieldError(dialog.code, 'Company code', new Set(others.map(company => company.code.trim().toLowerCase()))),
+    }
+  }
+  return { name: '', code: '' }
+}
+
+export function OrganizationEditor({ draft, onChange, onDialogChange }: {
   draft: OrganizationDraft
   onChange: (draft: OrganizationDraft) => void
+  onDialogChange: (open: boolean) => void
 }) {
   const { groups, independentCompanies } = draft
   const [dialog, setDialog] = useState<OrganizationDialog | null>(null)
-  const [dialogError, setDialogError] = useState('')
+  const [blurred, setBlurred] = useState({ name: false, code: false })
+  const errors = editorErrors(dialog, draft)
+  const invalid = Boolean(errors.name || errors.code)
   const dialogBody = useRef<HTMLDivElement>(null)
   const dialogKind = dialog?.kind
 
@@ -69,7 +91,8 @@ export function OrganizationEditor({ draft, onChange }: {
   }, [dialogKind])
 
   function openDialog(next: OrganizationDialog | null) {
-    setDialogError('')
+    setBlurred({ name: false, code: false })
+    onDialogChange(Boolean(next))
     setDialog(next)
   }
 
@@ -96,24 +119,15 @@ export function OrganizationEditor({ draft, onChange }: {
   }
 
   function saveEditor() {
-    if (dialog?.kind !== 'group' && dialog?.kind !== 'company') return
+    if (invalid || (dialog?.kind !== 'group' && dialog?.kind !== 'company')) return
     const name = dialog.name.trim()
     if (dialog.kind === 'group') {
-      if (!name) return setDialogError('Enter a Group Name.')
-      if (groups.some((group) => group.id !== dialog.id && group.name.toLowerCase() === name.toLowerCase())) {
-        return setDialogError(`Group Name “${name}” is already in this request.`)
-      }
       const updated = dialog.id
         ? groups.map((group) => group.id === dialog.id ? { ...group, name } : group)
         : [...groups, { id: crypto.randomUUID(), name, companies: [] }]
       onChange({ ...draft, groups: updated })
     } else {
       const code = dialog.code.trim()
-      if (!name || !code) return setDialogError('Enter a Company Code and Company Name.')
-      const allCompanies = [...groups.flatMap((group) => group.companies), ...independentCompanies]
-      if (allCompanies.some((company) => company.id !== dialog.id && company.code.toLowerCase() === code.toLowerCase())) {
-        return setDialogError(`Company Code “${code}” is already in this request.`)
-      }
       const companies = companiesIn(dialog.groupId)
       const updated = dialog.id
         ? companies.map((company) => company.id === dialog.id ? { ...company, name, code } : company)
@@ -136,6 +150,8 @@ export function OrganizationEditor({ draft, onChange }: {
   const selectedGroup = dialog?.kind === 'details' ? groups.find(({ id }) => id === dialog.groupId) : undefined
   const entryEditor = dialog?.kind === 'group' || dialog?.kind === 'company' ? dialog : null
   const entryLabel = entryEditor?.kind === 'group' ? 'Group' : 'Company'
+  const nameError = blurred.name || entryEditor?.name ? errors.name : ''
+  const codeError = blurred.code || (entryEditor?.kind === 'company' && entryEditor.code) ? errors.code : ''
 
   return (
     <div className="onboarding-form-section onboarding-organization">
@@ -165,7 +181,7 @@ export function OrganizationEditor({ draft, onChange }: {
         open={Boolean(selectedGroup || entryEditor)}
         className="onboarding-organization-dialog"
         title={selectedGroup?.name ?? `${entryEditor?.id ? 'Edit' : 'Add'} ${entryLabel}`}
-        error={dialogError}
+        confirmDisabled={invalid}
         hideConfirm={Boolean(selectedGroup)}
         confirmLabel="Save"
         cancelLabel={selectedGroup ? 'Done' : 'Cancel'}
@@ -189,14 +205,20 @@ export function OrganizationEditor({ draft, onChange }: {
             }
           }}>
             {entryEditor.kind === 'company' && (
-              <FormField htmlFor="onboarding-company-code" label="Company Code">
+              <FormField htmlFor="onboarding-company-code" label="Company Code" error={codeError}>
                 <TextField id="onboarding-company-code" value={entryEditor.code} required
-                  onChange={(event) => openDialog({ ...entryEditor, code: event.target.value })} />
+                  hasError={Boolean(codeError)} aria-invalid={Boolean(codeError)}
+                  aria-describedby={codeError ? 'onboarding-company-code-error' : undefined}
+                  onBlur={() => setBlurred(current => ({ ...current, code: true }))}
+                  onChange={(event) => setDialog({ ...entryEditor, code: event.target.value })} />
               </FormField>
             )}
-            <FormField htmlFor="onboarding-entry-name" label={`${entryLabel} Name`}>
+            <FormField htmlFor="onboarding-entry-name" label={`${entryLabel} Name`} error={nameError}>
               <TextField id="onboarding-entry-name" value={entryEditor.name} required
-                onChange={(event) => openDialog({ ...entryEditor, name: event.target.value })} />
+                hasError={Boolean(nameError)} aria-invalid={Boolean(nameError)}
+                aria-describedby={nameError ? 'onboarding-entry-name-error' : undefined}
+                onBlur={() => setBlurred(current => ({ ...current, name: true }))}
+                onChange={(event) => setDialog({ ...entryEditor, name: event.target.value })} />
             </FormField>
             {entryEditor.id && <div><GlassButton onClick={removeEntry}>Remove {entryLabel}</GlassButton></div>}
           </div>

@@ -1,6 +1,53 @@
 import { apiRequest } from '@/services/httpClient'
 
 const REQUESTS_PATH = '/main-api/admin/onboarding/requests'
+export const OWNER_PHONE_HINT = '8–14 digits. Country code is optional.'
+
+function ownerPhoneError(phone: string): string {
+  if (!phone) return 'Phone number is required.'
+  if (/\s/.test(phone)) return 'Remove spaces from the phone number.'
+  if (/[^0-9+]/.test(phone)) return 'Use digits only, with an optional + at the start.'
+  if (phone.includes('+', 1)) return 'Use + only once, at the start.'
+
+  const digits = phone.startsWith('+') ? phone.slice(1) : phone
+  if (digits.length > 14) return 'Enter no more than 14 digits.'
+  if (digits.length < 8) return 'Enter at least 8 digits.'
+  return ''
+}
+
+function nameError(value: string, label: string): string {
+  const name = value.trim()
+  if (!name) return `${label} is required.`
+  if (name.length > 200) return `${label} cannot exceed 200 characters.`
+  if (!/[\p{L}\p{N}]/u.test(name)) return `${label} must include a letter or number.`
+  return ''
+}
+
+function ownerEmailError(value: string): string {
+  const email = value.trim()
+  if (!email) return 'Owner email is required.'
+  if (email.length > 254) return 'Owner email cannot exceed 254 characters.'
+  if (/\s/.test(email)) return 'Remove spaces from the email address.'
+  const [local, domain, extra] = email.split('@')
+  if (!local || !domain || extra !== undefined) return 'Enter an email address like name@example.com.'
+  if (local.length > 64) return 'Use at most 64 characters before @.'
+  if (!/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/i.test(local) || local.startsWith('.') || local.endsWith('.') || local.includes('..')) {
+    return 'Check the characters and dots before @.'
+  }
+  if (!domain.includes('.') || domain.split('.').some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))) {
+    return 'Enter a valid email domain, such as example.com.'
+  }
+  return ''
+}
+
+export function merchantDetailsErrors(merchantName: string, owner: CreateMerchantPayload['owner']) {
+  return {
+    merchantName: nameError(merchantName, 'Merchant name'),
+    ownerName: nameError(owner.fullName, 'Owner name'),
+    ownerEmail: ownerEmailError(owner.email),
+    ownerPhone: ownerPhoneError(owner.phone),
+  }
+}
 
 export type CompanyDraft = {
   code: string
@@ -17,6 +64,16 @@ export type CreateMerchantPayload = {
 export type OnboardingStatus = 'PENDING' | 'COMPLETED'
 
 export type OnboardingRequest = {
+  requestId: string
+  merchantName: string
+  ownerName: string
+  ownerEmail: string
+  ownerPhone: string
+  status: OnboardingStatus
+  aiosnovaMerchantId: string | null
+}
+
+export type CreatedOnboardingRequest = {
   requestId: string
   payload: CreateMerchantPayload
   status: OnboardingStatus
@@ -47,42 +104,53 @@ function normalizeCompany({ code, name }: CompanyDraft): CompanyDraft {
   return { code: code.trim(), name: name.trim() }
 }
 
-function validate(payload: CreateMerchantPayload) {
-  if (!payload.merchantName || !payload.owner.fullName || !payload.owner.email || !payload.owner.phone) {
-    throw new Error('Fill in all Merchant & Owner fields.')
-  }
+type Organizations = Pick<CreateMerchantPayload, 'groups' | 'independentCompanies'>
 
-  if (!payload.groups.length && !payload.independentCompanies.length) {
-    throw new Error('Add at least one Group or Company.')
+export function organizationFieldError(
+  value: string,
+  label: 'Group name' | 'Company name' | 'Company code',
+  existing: Set<string>,
+): string {
+  const trimmed = value.trim()
+  if (label === 'Company code') {
+    if (!trimmed) return 'Company code is required.'
+    if (trimmed.length > 64) return 'Company code cannot exceed 64 characters.'
+    if (!/^[\p{L}\p{N}._-]+$/u.test(trimmed) || !/[\p{L}\p{N}]/u.test(trimmed)) {
+      return 'Include a letter or number. Only dots, hyphens and underscores are allowed as separators.'
+    }
+  } else {
+    const error = nameError(trimmed, label)
+    if (error) return error
   }
+  return existing.has(trimmed.toLowerCase()) ? `${label} is already in this request.` : ''
+}
 
+export function organizationError({ groups, independentCompanies }: Organizations): string {
+  if (!groups.length && !independentCompanies.length) return 'Add at least one Group or Company.'
   const groupNames = new Set<string>()
-  for (const group of payload.groups) {
-    if (!group.name) throw new Error('Enter a name for every Group.')
-
-    const name = group.name.toLowerCase()
-    if (groupNames.has(name)) {
-      throw new Error(`Group Name “${group.name}” is already in this request.`)
-    }
-    groupNames.add(name)
-  }
-
-  const companies = [
-    ...payload.groups.flatMap((group) => group.companies),
-    ...payload.independentCompanies,
-  ]
+  const companyNames = new Set<string>()
   const companyCodes = new Set<string>()
-
-  for (const company of companies) {
-    if (!company.code || !company.name) {
-      throw new Error('Enter a code and name for every Company.')
-    }
-    const code = company.code.toLowerCase()
-    if (companyCodes.has(code)) {
-      throw new Error(`Company Code “${company.code}” is already in this request.`)
-    }
-    companyCodes.add(code)
+  for (const group of groups) {
+    const error = organizationFieldError(group.name, 'Group name', groupNames)
+    if (error) return error
+    groupNames.add(group.name.trim().toLowerCase())
   }
+  for (const company of [...groups.flatMap(group => group.companies), ...independentCompanies]) {
+    const error = organizationFieldError(company.code, 'Company code', companyCodes)
+      || organizationFieldError(company.name, 'Company name', companyNames)
+    if (error) return error
+    companyCodes.add(company.code.trim().toLowerCase())
+    companyNames.add(company.name.trim().toLowerCase())
+  }
+  return ''
+}
+
+function validate(payload: CreateMerchantPayload) {
+  const detailError = Object.values(merchantDetailsErrors(payload.merchantName, payload.owner)).find(Boolean)
+  if (detailError) throw new Error(detailError)
+
+  const orgError = organizationError(payload)
+  if (orgError) throw new Error(orgError)
 }
 
 export const onboardingApi = {
@@ -94,13 +162,13 @@ export const onboardingApi = {
     })
   },
 
-  async create(draft: CreateMerchantPayload): Promise<OnboardingRequest> {
+  async create(draft: CreateMerchantPayload): Promise<CreatedOnboardingRequest> {
     const payload: CreateMerchantPayload = {
       merchantName: draft.merchantName.trim(),
       owner: {
         fullName: draft.owner.fullName.trim(),
         email: draft.owner.email.trim(),
-        phone: draft.owner.phone.trim(),
+        phone: draft.owner.phone,
       },
       groups: draft.groups.map(({ name, companies }) => ({
         name: name.trim(),
@@ -111,7 +179,7 @@ export const onboardingApi = {
 
     validate(payload)
 
-    return apiRequest<OnboardingRequest>(REQUESTS_PATH, {
+    return apiRequest<CreatedOnboardingRequest>(REQUESTS_PATH, {
       method: 'POST',
       body: payload,
       auth: true,
