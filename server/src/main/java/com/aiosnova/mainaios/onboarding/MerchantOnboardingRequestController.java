@@ -2,6 +2,7 @@ package com.aiosnova.mainaios.onboarding;
 
 import java.util.List;
 
+import com.aiosnova.mainaios.onboarding.MerchantOnboardingRequestRepository.OnboardingRequestSummary;
 import com.aiosnova.mainaios.auth.AdminSessionAuthenticationFilter;
 import com.aiosnova.mainaios.auth.AdminSessionRepository.AuthenticatedAdminSession;
 import com.aiosnova.mainaios.onboarding.MerchantOnboardingRequestService.CreatedOnboardingRequest;
@@ -29,12 +30,8 @@ public class MerchantOnboardingRequestController {
 
     @PostMapping
     public ResponseEntity<CreatedOnboardingRequest> create(
-            @RequestAttribute(
-                    name = AdminSessionAuthenticationFilter.SESSION_ATTRIBUTE,
-                    required = false
-            ) AuthenticatedAdminSession session,
-            @RequestBody CreateMerchantPayload payload
-    ) {
+            @RequestAttribute(name = AdminSessionAuthenticationFilter.SESSION_ATTRIBUTE, required = false) AuthenticatedAdminSession session,
+            @RequestBody CreateMerchantPayload payload) {
         if (session == null) {
             return unauthorized();
         }
@@ -44,12 +41,8 @@ public class MerchantOnboardingRequestController {
     }
 
     @GetMapping
-    public ResponseEntity<List<CreatedOnboardingRequest>> list(
-            @RequestAttribute(
-                    name = AdminSessionAuthenticationFilter.SESSION_ATTRIBUTE,
-                    required = false
-            ) AuthenticatedAdminSession session
-    ) {
+    public ResponseEntity<List<OnboardingRequestSummary>> list(
+            @RequestAttribute(name = AdminSessionAuthenticationFilter.SESSION_ATTRIBUTE, required = false) AuthenticatedAdminSession session) {
         if (session == null) {
             return unauthorized();
         }

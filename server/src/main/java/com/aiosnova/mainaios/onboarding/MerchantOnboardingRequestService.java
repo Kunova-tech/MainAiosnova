@@ -6,24 +6,40 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import com.aiosnova.mainaios.onboarding.CreateMerchantPayload.Company;
 import com.aiosnova.mainaios.onboarding.CreateMerchantPayload.Group;
+import com.aiosnova.mainaios.onboarding.MerchantOnboardingRequestRepository.OnboardingRequestSummary;
+
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
+
 import tools.jackson.databind.json.JsonMapper;
 
 @Service
 @Profile("database")
 public class MerchantOnboardingRequestService {
 
-    private static final Logger log = LoggerFactory.getLogger(MerchantOnboardingRequestService.class);
+    private static final Logger log =
+            LoggerFactory.getLogger(MerchantOnboardingRequestService.class);
+
+    private static final Pattern EMAIL_LOCAL_PATTERN =
+            Pattern.compile(
+                    "^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$"
+            );
+
+    private static final Pattern EMAIL_DOMAIN_LABEL_PATTERN =
+            Pattern.compile(
+                    "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
+            );
 
     private final MerchantOnboardingRequestRepository repository;
     private final JsonMapper jsonMapper;
@@ -42,92 +58,201 @@ public class MerchantOnboardingRequestService {
         this.aiosnova = aiosnova;
     }
 
-    public CreatedOnboardingRequest create(long adminUserId, CreateMerchantPayload payload) {
+    public CreatedOnboardingRequest create(
+            long adminUserId,
+            CreateMerchantPayload payload
+    ) {
         validate(payload);
 
         String requestId = UUID.randomUUID().toString();
         String payloadJson = jsonMapper.writeValueAsString(payload);
 
-        repository.insertPending(requestId, adminUserId, payloadJson);
-        String status = aiosnova.map(service -> submitCreatedRequest(service, requestId)).orElse("PENDING");
-        return new CreatedOnboardingRequest(requestId, payload, status);
+        repository.insertPending(
+                requestId,
+                adminUserId,
+                payloadJson
+        );
+
+        String status = aiosnova
+                .map(service -> submitCreatedRequest(service, requestId))
+                .orElse("PENDING");
+
+        return new CreatedOnboardingRequest(
+                requestId,
+                payload,
+                status
+        );
     }
 
-    private String submitCreatedRequest(AiosnovaOnboardingService service, String requestId) {
+    public List<OnboardingRequestSummary> list() {
+        return repository.findAll();
+    }
+
+    private String submitCreatedRequest(
+            AiosnovaOnboardingService service,
+            String requestId
+    ) {
         try {
             return service.submit(requestId).status();
+
         } catch (ResponseStatusException exception) {
             var status = exception.getStatusCode();
-            if (!HttpStatus.BAD_GATEWAY.equals(status) && !HttpStatus.CONFLICT.equals(status)) {
+
+            if (!HttpStatus.BAD_GATEWAY.equals(status)
+                    && !HttpStatus.CONFLICT.equals(status)) {
                 throw exception;
             }
 
-            log.warn("Onboarding request saved for retry: requestId={}, submissionStatus={}",
-                    requestId, status.value());
+            log.warn(
+                    "Onboarding request saved for retry: requestId={}, submissionStatus={}",
+                    requestId,
+                    status.value()
+            );
+
             return "PENDING";
         }
     }
 
-    public List<CreatedOnboardingRequest> list() {
-        return repository.findAll().stream()
-                .map(row -> new CreatedOnboardingRequest(
-                        row.requestId(),
-                        jsonMapper.readValue(row.payloadJson(), CreateMerchantPayload.class),
-                        row.status()
-                ))
-                .toList();
-    }
-
     private void validate(CreateMerchantPayload payload) {
         if (payload == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Request body is required");
+            throw badRequest("Request body is required.");
         }
 
-        Set<ConstraintViolation<CreateMerchantPayload>> violations = validator.validate(payload);
+        Set<ConstraintViolation<CreateMerchantPayload>> violations =
+                validator.validate(payload);
+
         if (!violations.isEmpty()) {
-            ConstraintViolation<CreateMerchantPayload> violation = violations.iterator().next();
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
+            ConstraintViolation<CreateMerchantPayload> violation =
+                    violations.iterator().next();
+
+            throw badRequest(
                     violation.getPropertyPath() + " " + violation.getMessage()
             );
         }
 
-        if (payload.groups().isEmpty() && payload.independentCompanies().isEmpty()) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "Add at least one Group or Company"
+        validateOwnerEmail(payload.owner().email());
+
+        validateOrganizations(payload);
+    }
+
+    private static void validateOwnerEmail(String email) {
+        if (email.chars().anyMatch(Character::isWhitespace)) {
+            throw badRequest(
+                    "Remove spaces from the email address."
+            );
+        }
+
+        int at = email.indexOf('@');
+
+        if (at <= 0
+                || at != email.lastIndexOf('@')
+                || at == email.length() - 1) {
+            throw badRequest(
+                    "Enter an email address like name@example.com."
+            );
+        }
+
+        String local = email.substring(0, at);
+        String domain = email.substring(at + 1);
+
+        if (local.length() > 64) {
+            throw badRequest(
+                    "Use at most 64 characters before @."
+            );
+        }
+
+        if (!EMAIL_LOCAL_PATTERN.matcher(local).matches()
+                || local.startsWith(".")
+                || local.endsWith(".")
+                || local.contains("..")) {
+            throw badRequest(
+                    "Check the characters and dots before @."
+            );
+        }
+
+        if (!domain.contains(".")) {
+            throw badRequest(
+                    "Enter a valid email domain, such as example.com."
+            );
+        }
+
+        String[] labels = domain.split("\\.", -1);
+
+        for (String label : labels) {
+            if (!EMAIL_DOMAIN_LABEL_PATTERN.matcher(label).matches()) {
+                throw badRequest(
+                        "Enter a valid email domain, such as example.com."
+                );
+            }
+        }
+    }
+
+    private static void validateOrganizations(
+            CreateMerchantPayload payload
+    ) {
+        if (payload.groups().isEmpty()
+                && payload.independentCompanies().isEmpty()) {
+            throw badRequest(
+                    "Add at least one Group or Company."
             );
         }
 
         Set<String> groupNames = new HashSet<>();
         Set<String> companyCodes = new HashSet<>();
+        Set<String> companyNames = new HashSet<>();
 
         for (Group group : payload.groups()) {
             if (!groupNames.add(normalize(group.name()))) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST, "Duplicate Group Name: " + group.name()
+                throw badRequest(
+                        "Duplicate Group Name: " + group.name()
                 );
             }
 
             for (Company company : group.companies()) {
-                addCompanyCode(company, companyCodes);
+                validateCompany(
+                        company,
+                        companyCodes,
+                        companyNames
+                );
             }
         }
 
         for (Company company : payload.independentCompanies()) {
-            addCompanyCode(company, companyCodes);
+            validateCompany(
+                    company,
+                    companyCodes,
+                    companyNames
+            );
         }
     }
 
-    private static void addCompanyCode(Company company, Set<String> companyCodes) {
+    private static void validateCompany(
+            Company company,
+            Set<String> companyCodes,
+            Set<String> companyNames
+    ) {
         if (!companyCodes.add(normalize(company.code()))) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "Duplicate Company Code: " + company.code()
+            throw badRequest(
+                    "Duplicate Company Code: " + company.code()
+            );
+        }
+
+        if (!companyNames.add(normalize(company.name()))) {
+            throw badRequest(
+                    "Duplicate Company Name: " + company.name()
             );
         }
     }
 
     private static String normalize(String value) {
-        return value.trim().toLowerCase(Locale.ROOT);
+        return value.strip().toLowerCase(Locale.ROOT);
+    }
+
+    private static ResponseStatusException badRequest(String message) {
+        return new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                message
+        );
     }
 
     public record CreatedOnboardingRequest(
