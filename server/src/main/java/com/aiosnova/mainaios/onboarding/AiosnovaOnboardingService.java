@@ -93,18 +93,25 @@ public class AiosnovaOnboardingService {
                         // AIOSNova may have completed the request before the connection failed.
                         return toResult(findRequest(stored.requestId()));
                 } catch (RestClientResponseException exception) {
-                        if (exception.getStatusCode().value() == 409) {
+                        int upstreamStatus = exception.getStatusCode().value();
+                        log.warn("AIOSNova onboarding HTTP failure: requestId={}, upstreamStatus={}",
+                                        stored.requestId(), upstreamStatus);
+                        if (upstreamStatus == HttpStatus.CONFLICT.value()) {
                                 throw new ResponseStatusException(
                                                 HttpStatus.CONFLICT, "AIOSNova reported an onboarding conflict");
                         }
                         throw new ResponseStatusException(
                                         HttpStatus.BAD_GATEWAY, "AIOSNova rejected the onboarding request");
                 } catch (RestClientException exception) {
+                        log.warn("AIOSNova onboarding response could not be read: requestId={}, exceptionType={}",
+                                        stored.requestId(), exception.getClass().getSimpleName());
                         throw new ResponseStatusException(
                                         HttpStatus.BAD_GATEWAY, "Unable to read the AIOSNova onboarding response");
                 }
 
                 if (response == null || response.merchantId() == null || response.merchantId().isBlank()) {
+                        log.warn("AIOSNova onboarding response is missing merchantId: requestId={}",
+                                        stored.requestId());
                         throw new ResponseStatusException(
                                         HttpStatus.BAD_GATEWAY, "AIOSNova response is missing merchantId");
                 }
