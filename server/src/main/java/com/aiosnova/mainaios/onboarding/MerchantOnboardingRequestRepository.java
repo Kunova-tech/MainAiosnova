@@ -54,7 +54,8 @@ public class MerchantOnboardingRequestRepository {
                     owner_email,
                     owner_phone,
                     status,
-                    aiosnova_merchant_id
+                    aiosnova_merchant_id,
+                    failure_reason
                 FROM merchant_onboarding_requests
                 ORDER BY created_at DESC, id DESC
                 """,
@@ -70,7 +71,8 @@ public class MerchantOnboardingRequestRepository {
                     request_id,
                     payload,
                     status,
-                    aiosnova_merchant_id
+                    aiosnova_merchant_id,
+                    failure_reason
                 FROM merchant_onboarding_requests
                 WHERE request_id = ?
                 """,
@@ -86,13 +88,50 @@ public class MerchantOnboardingRequestRepository {
         return jdbc.update("""
                 UPDATE merchant_onboarding_requests
                 SET status = 'COMPLETED',
-                    aiosnova_merchant_id = ?
+                    aiosnova_merchant_id = ?,
+                    failure_reason = NULL
                 WHERE request_id = ?
                   AND status = 'PENDING'
                   AND aiosnova_merchant_id IS NULL
                 """,
                 aiosnovaMerchantId,
                 requestId
+        ) == 1;
+    }
+
+    public void setFailureReason(
+            String requestId,
+            String failureReason
+    ) {
+        jdbc.update("""
+                UPDATE merchant_onboarding_requests
+                SET failure_reason = ?
+                WHERE request_id = ?
+                  AND status = 'PENDING'
+                """,
+                failureReason,
+                requestId
+        );
+    }
+
+    /** Replaces the payload only while AIOSNova is known to have turned it down for this reason. */
+    public boolean replaceRejectedPayload(
+            String requestId,
+            String failureReason,
+            String payloadJson
+    ) {
+        return jdbc.update("""
+                UPDATE merchant_onboarding_requests
+                SET payload = ?,
+                    failure_reason = NULL
+                WHERE request_id = ?
+                  AND status = 'PENDING'
+                  AND aiosnova_merchant_id IS NULL
+                  AND failure_reason = ?
+                """,
+                payloadJson,
+                requestId,
+                failureReason
         ) == 1;
     }
 
@@ -107,7 +146,8 @@ public class MerchantOnboardingRequestRepository {
                 rs.getString("owner_email"),
                 rs.getString("owner_phone"),
                 rs.getString("status"),
-                rs.getString("aiosnova_merchant_id")
+                rs.getString("aiosnova_merchant_id"),
+                rs.getString("failure_reason")
         );
     }
 
@@ -119,7 +159,8 @@ public class MerchantOnboardingRequestRepository {
                 rs.getString("request_id"),
                 rs.getString("payload"),
                 rs.getString("status"),
-                rs.getString("aiosnova_merchant_id")
+                rs.getString("aiosnova_merchant_id"),
+                rs.getString("failure_reason")
         );
     }
 
@@ -130,13 +171,15 @@ public class MerchantOnboardingRequestRepository {
             String ownerEmail,
             String ownerPhone,
             String status,
-            String aiosnovaMerchantId
+            String aiosnovaMerchantId,
+            String failureReason
     ) {}
 
     public record StoredOnboardingRequest(
             String requestId,
             String payloadJson,
             String status,
-            String aiosnovaMerchantId
+            String aiosnovaMerchantId,
+            String failureReason
     ) {}
 }

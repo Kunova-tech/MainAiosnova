@@ -87,6 +87,11 @@
   min-block-size: 2.25rem;
 }
 
+.onboarding-row-buttons {
+  display: flex;
+  gap: .35rem;
+}
+
 .onboarding-action-feedback {
   margin: 0;
   color: var(--color-text-muted);

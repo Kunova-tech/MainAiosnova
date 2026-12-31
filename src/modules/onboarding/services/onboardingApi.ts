@@ -23,7 +23,7 @@ function nameError(value: string, label: string): string {
   return ''
 }
 
-function ownerEmailError(value: string): string {
+export function ownerEmailError(value: string): string {
   const email = value.trim()
   if (!email) return 'Owner email is required.'
   if (email.length > 254) return 'Owner email cannot exceed 254 characters.'
@@ -62,6 +62,7 @@ export type CreateMerchantPayload = {
 }
 
 export type OnboardingStatus = 'PENDING' | 'COMPLETED'
+export type OnboardingFailureReason = 'OWNER_EMAIL_IN_USE' | null
 
 export type OnboardingRequest = {
   requestId: string
@@ -71,6 +72,7 @@ export type OnboardingRequest = {
   ownerPhone: string
   status: OnboardingStatus
   aiosnovaMerchantId: string | null
+  failureReason?: OnboardingFailureReason
 }
 
 export type CreatedOnboardingRequest = {
@@ -83,6 +85,7 @@ export type OnboardingSubmissionResult = {
   requestId: string
   status: OnboardingStatus
   aiosnovaMerchantId: string | null
+  failureReason?: OnboardingFailureReason
 }
 
 export type OwnerInvitationStatus = {
@@ -197,6 +200,14 @@ export const onboardingApi = {
       },
     )
   },
+
+  changeOwnerEmail(requestId: string, ownerEmail: string): Promise<OnboardingSubmissionResult> {
+    return apiRequest<OnboardingSubmissionResult>(
+      `${REQUESTS_PATH}/${encodeURIComponent(requestId)}/owner-email`,
+      { method: 'POST', body: { ownerEmail: ownerEmail.trim() }, auth: true, skipRefresh: true },
+    )
+  },
+
   getOwnerInvitationStatus(
     requestId: string,
     signal?: AbortSignal,
