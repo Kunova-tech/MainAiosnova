@@ -8,9 +8,11 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
+import com.aiosnova.mainaios.onboarding.AiosnovaOnboardingService.SubmissionResult;
 import com.aiosnova.mainaios.onboarding.CreateMerchantPayload.Company;
 import com.aiosnova.mainaios.onboarding.CreateMerchantPayload.Group;
 import com.aiosnova.mainaios.onboarding.MerchantOnboardingRequestRepository.OnboardingRequestSummary;
+import com.aiosnova.mainaios.onboarding.MerchantOnboardingRequestRepository.StoredOnboardingRequest;
 
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
@@ -74,7 +76,7 @@ public class MerchantOnboardingRequestService {
         );
 
         String status = aiosnova
-                .map(service -> submitCreatedRequest(service, requestId))
+                .map(service -> submitSavedRequest(service, requestId).status())
                 .orElse("PENDING");
 
         return new CreatedOnboardingRequest(
@@ -84,16 +86,47 @@ public class MerchantOnboardingRequestService {
         );
     }
 
+    /** Changes an Owner email that AIOSNova turned down as already in use, then submits again. */
+    public SubmissionResult changeOwnerEmail(String requestId, String ownerEmail) {
+        StoredOnboardingRequest stored = repository.findByRequestId(requestId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Onboarding request not found"));
+
+        CreateMerchantPayload current =
+                jsonMapper.readValue(stored.payloadJson(), CreateMerchantPayload.class);
+        CreateMerchantPayload.Owner owner = current.owner();
+        CreateMerchantPayload changed = new CreateMerchantPayload(
+                current.merchantName(),
+                new CreateMerchantPayload.Owner(owner.fullName(), ownerEmail, owner.phone()),
+                current.groups(),
+                current.independentCompanies()
+        );
+        validate(changed);
+
+        if (!repository.replaceRejectedPayload(
+                requestId,
+                AiosnovaOnboardingService.OWNER_EMAIL_IN_USE,
+                jsonMapper.writeValueAsString(changed)
+        )) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "The Owner email of this request cannot be changed");
+        }
+
+        return aiosnova
+                .map(service -> submitSavedRequest(service, requestId))
+                .orElseGet(() -> new SubmissionResult(requestId, "PENDING", null, null));
+    }
+
     public List<OnboardingRequestSummary> list() {
         return repository.findAll();
     }
 
-    private String submitCreatedRequest(
+    private SubmissionResult submitSavedRequest(
             AiosnovaOnboardingService service,
             String requestId
     ) {
         try {
-            return service.submit(requestId).status();
+            return service.submit(requestId);
 
         } catch (ResponseStatusException exception) {
             var status = exception.getStatusCode();
@@ -109,7 +142,7 @@ public class MerchantOnboardingRequestService {
                     status.value()
             );
 
-            return "PENDING";
+            return new SubmissionResult(requestId, "PENDING", null, null);
         }
     }
 

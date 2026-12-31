@@ -26,14 +26,14 @@ class MerchantOnboardingRequestServiceTest {
 
     @Test
     void savesTheApplicationBeforeSubmittingAndReturnsCompleted() {
-        var result = createWithSubmission(requestId -> new SubmissionResult(requestId, "COMPLETED", "merchant-id"));
+        var result = createWithSubmission(requestId -> new SubmissionResult(requestId, "COMPLETED", "merchant-id", null));
         assertEquals(repository.stored.requestId(), result.requestId());
         assertEquals("COMPLETED", result.status());
     }
 
     @Test
     void aPendingSubmissionReturnsTheSavedApplicationForRetry() {
-        var result = createWithSubmission(requestId -> new SubmissionResult(requestId, "PENDING", null));
+        var result = createWithSubmission(requestId -> new SubmissionResult(requestId, "PENDING", null, null));
         assertEquals(repository.stored.requestId(), result.requestId());
         assertEquals("PENDING", result.status());
     }
@@ -74,7 +74,7 @@ class MerchantOnboardingRequestServiceTest {
 
         @Override
         public void insertPending(String requestId, long adminUserId, String payloadJson) {
-            stored = new StoredOnboardingRequest(requestId, payloadJson, "PENDING", null);
+            stored = new StoredOnboardingRequest(requestId, payloadJson, "PENDING", null, null);
         }
     }
 }

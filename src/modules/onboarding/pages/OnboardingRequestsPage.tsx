@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { IconPaperPlane, IconRefresh } from '@/components/icons/Icons'
+import { IconPaperPlane, IconPencil, IconRefresh } from '@/components/icons/Icons'
 import { DataTable } from '@/components/ui/DataTable'
+import { FormField } from '@/components/ui/FormField'
+import { GlassFormDialog } from '@/components/ui/GlassFormDialog'
 import { IconButton } from '@/components/ui/IconButton'
 import { TablePanel } from '@/components/ui/TablePanel'
+import { TextField } from '@/components/ui/TextField'
 import { ApiError } from '@/services/httpClient'
-import { onboardingApi, type OnboardingRequest } from '../services/onboardingApi'
+import {
+  onboardingApi, ownerEmailError, type OnboardingRequest, type OnboardingSubmissionResult,
+} from '../services/onboardingApi'
 
 type RowSubmission = {
   submitting: boolean
@@ -98,11 +103,79 @@ function ResendOwnerInvitationAction({
   )
 }
 
+function ChangeOwnerEmailDialog({ request, onResult, onClose }: {
+  request: OnboardingRequest
+  onResult: (result: OnboardingSubmissionResult, ownerEmail: string) => void
+  onClose: () => void
+}) {
+  const [email, setEmail] = useState(request.ownerEmail)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const body = useRef<HTMLDivElement>(null)
+  const unchanged = email.trim().toLowerCase() === request.ownerEmail.toLowerCase()
+  const fieldError = ownerEmailError(email)
+  const invalid = unchanged || Boolean(fieldError)
+
+  useEffect(() => { body.current?.querySelector('input')?.select() }, [])
+
+  async function handleSave() {
+    if (invalid || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const result = await onboardingApi.changeOwnerEmail(request.requestId, email)
+      onResult(result, email.trim())
+      if (result.failureReason === 'OWNER_EMAIL_IN_USE') {
+        setError('This email is also used by an AIOSNova account. Enter another one.')
+      } else {
+        onClose()
+      }
+    } catch (cause) {
+      setError(cause instanceof ApiError && cause.status === 409
+        ? 'This request has changed. Close this and reload the page.'
+        : 'Could not change the Owner email. Try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <GlassFormDialog
+      open
+      title="Change Owner Email"
+      confirmLabel="Save and submit"
+      cancelLabel="Cancel"
+      busy={busy}
+      busyLabel="Submitting…"
+      confirmDisabled={invalid}
+      error={error || null}
+      onConfirm={handleSave}
+      onCancel={onClose}
+      description={(
+        <div className="onboarding-dialog-body" ref={body} onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.target instanceof HTMLInputElement) {
+            event.preventDefault()
+            void handleSave()
+          }
+        }}>
+          <FormField htmlFor="onboarding-owner-email" label={`Owner Email for ${request.merchantName}`} error={fieldError}>
+            <TextField id="onboarding-owner-email" type="email" value={email} required disabled={busy}
+              hasError={Boolean(fieldError)} aria-invalid={Boolean(fieldError)}
+              aria-describedby={fieldError ? 'onboarding-owner-email-error' : undefined}
+              onChange={(event) => { setEmail(event.target.value); setError('') }} />
+          </FormField>
+        </div>
+      )}
+    />
+  )
+}
+
 export function OnboardingRequestsPage() {
   const { state } = useLocation() as { state: { pendingRequestId?: string } | null }
   const [requests, setRequests] = useState<OnboardingRequest[] | null>(null)
   const [error, setError] = useState(false)
   const [submissions, setSubmissions] = useState<Record<string, RowSubmission>>({})
+  const [emailRequest, setEmailRequest] = useState<OnboardingRequest | null>(null)
   const inFlight = useRef(new Set<string>())
 
   useEffect(() => {
@@ -117,6 +190,25 @@ export function OnboardingRequestsPage() {
     return () => { ignore = true }
   }, [])
 
+  function applyResult(result: OnboardingSubmissionResult, changes: Partial<OnboardingRequest> = {}) {
+    const { requestId, status, aiosnovaMerchantId, failureReason } = result
+    setRequests((current) => current?.map((request) =>
+      request.requestId === requestId
+        ? { ...request, ...changes, status, aiosnovaMerchantId, failureReason }
+        : request,
+    ) ?? null)
+
+    setSubmissions((current) => ({
+      ...current,
+      [requestId]: {
+        submitting: false,
+        message: status === 'PENDING' && !failureReason
+          ? 'AIOSNova has not confirmed this request yet. You can retry.'
+          : undefined,
+      },
+    }))
+  }
+
   async function handleSubmit(requestId: string) {
     if (inFlight.current.has(requestId)) return
     inFlight.current.add(requestId)
@@ -127,27 +219,7 @@ export function OnboardingRequestsPage() {
     }))
 
     try {
-      const result = await onboardingApi.submit(requestId)
-
-      setRequests((current) => current?.map((request) =>
-        request.requestId === requestId
-          ? {
-            ...request,
-            status: result.status,
-            aiosnovaMerchantId: result.aiosnovaMerchantId,
-          }
-          : request,
-      ) ?? null)
-
-      setSubmissions((current) => ({
-        ...current,
-        [requestId]: {
-          submitting: false,
-          message: result.status === 'PENDING'
-            ? 'AIOSNova has not confirmed this request yet. You can retry.'
-            : undefined,
-        },
-      }))
+      applyResult(await onboardingApi.submit(requestId))
     } catch (cause) {
       setSubmissions((current) => ({
         ...current,
@@ -197,29 +269,50 @@ export function OnboardingRequestsPage() {
         </thead>
 
         <tbody>
-          {requests?.length ? requests.map(({ requestId, merchantName, ownerEmail, status }) => {
+          {requests?.length ? requests.map((request) => {
+            const { requestId, merchantName, ownerEmail, status } = request
             const submission = submissions[requestId]
-            const pendingAfterCreate = status === 'PENDING' && state?.pendingRequestId === requestId && !submission
+            const emailInUse = status === 'PENDING' && request.failureReason === 'OWNER_EMAIL_IN_USE'
+            const pendingAfterCreate = status === 'PENDING' && !emailInUse && state?.pendingRequestId === requestId && !submission
 
             return (
               <tr key={requestId}>
                 <td>{merchantName}</td>
-                <td>{ownerEmail}</td>
+                <td>
+                  {ownerEmail}
+                  {emailInUse && !submission?.submitting && (
+                    <p className="onboarding-action-feedback" role="alert">
+                      This Owner email already has an AIOSNova account. Change it to continue.
+                    </p>
+                  )}
+                </td>
                 <td>
                   <span className="onboarding-request-status">{status}</span>
                 </td>
                 <td className="onboarding-actions-column">
                   <div className="onboarding-row-actions">
                     {status === 'PENDING' && (
-                      <IconButton
-                        type="button"
-                        disabled={submission?.submitting}
-                        aria-busy={submission?.submitting}
-                        label={`${submission?.submitting ? 'Submitting to AIOSNova' : 'Submit to AIOSNova'}: ${merchantName}`}
-                        onClick={() => void handleSubmit(requestId)}
-                      >
-                        <IconPaperPlane aria-hidden="true" />
-                      </IconButton>
+                      <div className="onboarding-row-buttons">
+                        {emailInUse && (
+                          <IconButton
+                            type="button"
+                            disabled={submission?.submitting}
+                            label={`Change Owner Email: ${merchantName}`}
+                            onClick={() => setEmailRequest(request)}
+                          >
+                            <IconPencil aria-hidden="true" />
+                          </IconButton>
+                        )}
+                        <IconButton
+                          type="button"
+                          disabled={submission?.submitting}
+                          aria-busy={submission?.submitting}
+                          label={`${submission?.submitting ? 'Submitting to AIOSNova' : 'Submit to AIOSNova'}: ${merchantName}`}
+                          onClick={() => void handleSubmit(requestId)}
+                        >
+                          <IconPaperPlane aria-hidden="true" />
+                        </IconButton>
+                      </div>
                     )}
 
                     {status === 'COMPLETED' && (
@@ -248,6 +341,13 @@ export function OnboardingRequestsPage() {
           )}
         </tbody>
       </DataTable>
+      {emailRequest && (
+        <ChangeOwnerEmailDialog
+          request={emailRequest}
+          onResult={(result, ownerEmail) => applyResult(result, { ownerEmail })}
+          onClose={() => setEmailRequest(null)}
+        />
+      )}
     </TablePanel>
   )
 }

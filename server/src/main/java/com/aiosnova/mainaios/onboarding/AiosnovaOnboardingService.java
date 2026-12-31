@@ -26,6 +26,9 @@ import org.springframework.web.server.ResponseStatusException;
 @ConditionalOnProperty(prefix = "app.aiosnova.onboarding", name = "enabled", havingValue = "true")
 public class AiosnovaOnboardingService {
 
+        /** AIOSNova already has an account with the Owner email. It created nothing, so the email can be changed. */
+        public static final String OWNER_EMAIL_IN_USE = "OWNER_EMAIL_IN_USE";
+
         private static final Logger log = LoggerFactory.getLogger(AiosnovaOnboardingService.class);
 
         private final MerchantOnboardingRequestRepository repository;
@@ -68,6 +71,11 @@ public class AiosnovaOnboardingService {
                                         HttpStatus.CONFLICT, "Onboarding request is not pending");
                 }
 
+                // The outcome is unknown until AIOSNova answers, so an earlier reason no longer holds.
+                if (stored.failureReason() != null) {
+                        repository.setFailureReason(stored.requestId(), null);
+                }
+
                 AiosNovaOnboardingResponse response;
                 try {
                         response = client.post()
@@ -97,6 +105,11 @@ public class AiosnovaOnboardingService {
                         log.warn("AIOSNova onboarding HTTP failure: requestId={}, upstreamStatus={}",
                                         stored.requestId(), upstreamStatus);
                         if (upstreamStatus == HttpStatus.CONFLICT.value()) {
+                                if (isOwnerEmailInUse(exception)) {
+                                        repository.setFailureReason(stored.requestId(), OWNER_EMAIL_IN_USE);
+                                        return new SubmissionResult(
+                                                        stored.requestId(), "PENDING", null, OWNER_EMAIL_IN_USE);
+                                }
                                 throw new ResponseStatusException(
                                                 HttpStatus.CONFLICT, "AIOSNova reported an onboarding conflict");
                         }
@@ -129,7 +142,16 @@ public class AiosnovaOnboardingService {
                         return toResult(current);
                 }
 
-                return new SubmissionResult(stored.requestId(), "COMPLETED", merchantId);
+                return new SubmissionResult(stored.requestId(), "COMPLETED", merchantId, null);
+        }
+
+        private static boolean isOwnerEmailInUse(RestClientResponseException exception) {
+                try {
+                        AiosNovaOnboardingError error = exception.getResponseBodyAs(AiosNovaOnboardingError.class);
+                        return error != null && OWNER_EMAIL_IN_USE.equals(error.code());
+                } catch (RuntimeException unreadable) {
+                        return false;
+                }
         }
 
         private StoredOnboardingRequest findRequest(String requestId) {
@@ -140,7 +162,8 @@ public class AiosnovaOnboardingService {
 
         private static SubmissionResult toResult(StoredOnboardingRequest request) {
                 return new SubmissionResult(
-                                request.requestId(), request.status(), request.aiosnovaMerchantId());
+                                request.requestId(), request.status(), request.aiosnovaMerchantId(),
+                                request.failureReason());
         }
 
         public OwnerInvitationStatus getOwnerInvitationStatus(String requestId) {
@@ -239,6 +262,10 @@ public class AiosnovaOnboardingService {
         public record AiosNovaOnboardingResponse(String merchantId) {
         }
 
-        public record SubmissionResult(String requestId, String status, String aiosnovaMerchantId) {
+        public record AiosNovaOnboardingError(String code) {
+        }
+
+        public record SubmissionResult(
+                        String requestId, String status, String aiosnovaMerchantId, String failureReason) {
         }
 }
