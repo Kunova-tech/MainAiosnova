@@ -35,11 +35,17 @@ function toOrganizationDraft(payload?: CreateMerchantPayload): OrganizationDraft
   }
 }
 
+/** A new merchant is named after its first group, or its first company when it has no group. */
+function organizationName({ groups, independentCompanies }: OrganizationDraft): string {
+  return (groups[0] ?? independentCompanies[0])?.name ?? ''
+}
+
 type MerchantFormProps = {
   title: string
   backTo: string
   backLabel: string
   submitLabel: string
+  /** The merchant being edited. Only then can its name be changed here. */
   initial?: CreateMerchantPayload
   /** Why the Owner's details cannot be changed. */
   ownerLocked?: string
@@ -60,8 +66,9 @@ export function MerchantForm({
   })
   const [blurred, setBlurred] = useState<Partial<Record<DetailField, boolean>>>({})
   const owner = { fullName: details.ownerName, email: details.ownerEmail, phone: details.ownerPhone }
-  const errors = merchantDetailsErrors(details.merchantName, owner)
   const [draft, setDraft] = useState<OrganizationDraft>(() => toOrganizationDraft(initial))
+  const merchantName = initial ? details.merchantName : organizationName(draft)
+  const errors = merchantDetailsErrors(merchantName, owner)
   const [dialogOpen, setDialogOpen] = useState(false)
   const orgError = organizationError(draft)
   const hasErrors = dialogOpen || Boolean(orgError) || Object.values(errors).some(Boolean)
@@ -78,7 +85,7 @@ export function MerchantForm({
     setSubmitting(true)
     try {
       await onSubmit({
-        merchantName: details.merchantName,
+        merchantName,
         owner,
         groups: draft.groups.map(({ name, companies }) => ({ name, companies: companies.map(toCompanyDraft) })),
         independentCompanies: draft.independentCompanies.map(toCompanyDraft),
@@ -108,8 +115,8 @@ export function MerchantForm({
             <fieldset className="onboarding-form" disabled={submitting}>
               <div className="onboarding-form-grid">
                 <section className="onboarding-form-section onboarding-merchant-details" aria-labelledby="owner-heading">
-                  <h2 id="owner-heading">Merchant &amp; Owner</h2>
-                  {detailFields.map(({ id, label, type, autoComplete }) => {
+                  <h2 id="owner-heading">{initial ? 'Merchant & Owner' : 'Owner'}</h2>
+                  {detailFields.filter(({ id }) => initial || id !== 'merchantName').map(({ id, label, type, autoComplete }) => {
                     const value = details[id]
                     const isPhone = id === 'ownerPhone'
                     const locked = Boolean(ownerLocked) && id !== 'merchantName'

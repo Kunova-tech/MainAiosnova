@@ -437,12 +437,74 @@
   background: var(--glass-table-hover);
 }
 
+.onboarding-table .ui-data-table .onboarding-tree:not(:last-child) tr:last-child td {
+  border-bottom: 1px solid var(--color-border);
+}
+
+/* Small screens scroll sideways instead of squeezing the names. */
+.onboarding-table .onboarding-tree-table {
+  min-width: 44rem;
+}
+
+/* Fixed shares, so opening a merchant does not shift the columns. */
+.onboarding-tree-table th:first-child {
+  width: 42%;
+}
+
+.onboarding-tree-table th:nth-child(2) {
+  width: 24%;
+}
+
+.onboarding-tree-toggle {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  width: 100%;
+  padding: 0;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+/* The name is the button, without the glass frame that table buttons get. */
+.onboarding-table .ui-data-table .onboarding-tree-toggle,
+.onboarding-table .ui-data-table .onboarding-tree-toggle:hover:not(:disabled) {
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+}
+
+.onboarding-tree-toggle:hover strong {
+  text-decoration: underline;
+}
+
+.onboarding-tree-toggle svg {
+  flex: none;
+  color: var(--color-text-muted);
+  transform: rotate(-90deg);
+  transition: transform .15s ease;
+}
+
+.onboarding-tree-toggle[aria-expanded='true'] svg {
+  transform: none;
+}
+
+.onboarding-tree-owner {
+  display: block;
+}
+
+/* Lines up with the names that have an arrow: its width plus the gap. */
+.onboarding-tree-title {
+  padding-inline-start: calc(18px + .6rem);
+}
+
 .onboarding-tree-level-1 {
-  padding-inline-start: 1.5rem;
+  padding-inline-start: 3rem;
 }
 
 .onboarding-tree-level-2 {
-  padding-inline-start: 3rem;
+  padding-inline-start: 4.5rem;
 }
 
 .onboarding-page-heading .ui-search-field {
