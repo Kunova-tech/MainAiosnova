@@ -24,7 +24,8 @@ export function merchantState(status: OnboardingStatus, lookup: MerchantLookup):
 export function allowedActions(state: MerchantState) {
   return {
     edit: state === 'pending' || state === 'invited' || state === 'active' || state === 'disabled',
-    delete: state === 'pending' || state === 'invited' || state === 'missing',
+    // An active merchant must be disabled first, so one in use is never deleted in a single step.
+    delete: state === 'pending' || state === 'invited' || state === 'disabled' || state === 'missing',
     disable: state === 'active',
     enable: state === 'disabled',
   }

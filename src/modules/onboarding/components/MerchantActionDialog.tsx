@@ -2,15 +2,24 @@ import { useState } from 'react'
 import { DeleteDialog } from '@/components/ui/DeleteDialog'
 import { GlassFormDialog } from '@/components/ui/GlassFormDialog'
 import { onboardingApi } from '../services/onboardingApi'
+import type { MerchantState } from './merchantState'
 
 export type MerchantAction = 'delete' | 'disable' | 'enable'
 
-export function MerchantActionDialog({ action, requestId, merchantName, completed, onDone, onClose }: {
+function deleteDescription(state: MerchantState): string {
+  if (state === 'pending') return 'This request leaves the list and will not be submitted. You cannot undo this.'
+  if (state === 'disabled') {
+    return 'This merchant leaves AIOSNova with its groups, companies and accounts, and nobody can sign in or enter it again. '
+      + 'Emails used only here can be used again. You cannot undo this.'
+  }
+  return 'The Owner’s invitation link stops working and their email can be used again. You cannot undo this.'
+}
+
+export function MerchantActionDialog({ action, requestId, merchantName, state, onDone, onClose }: {
   action: MerchantAction
   requestId: string
   merchantName: string
-  /** AIOSNova has created the merchant, so its Owner may hold an invitation. */
-  completed: boolean
+  state: MerchantState
   onDone: () => void
   onClose: () => void
 }) {
@@ -36,9 +45,7 @@ export function MerchantActionDialog({ action, requestId, merchantName, complete
     return (
       <DeleteDialog {...shared} title="Delete merchant?" confirmLabel="Delete" busyLabel="Deleting…"
         items={[{ id: requestId, name: merchantName }]}
-        description={completed
-          ? 'The Owner’s invitation link stops working and their email can be used again. You cannot undo this.'
-          : 'This request leaves the list and will not be submitted. You cannot undo this.'} />
+        description={deleteDescription(state)} />
     )
   }
 

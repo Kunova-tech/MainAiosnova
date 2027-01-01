@@ -129,7 +129,7 @@ export function MerchantDetailPage() {
 
       {action && (
         <MerchantActionDialog action={action} requestId={requestId} merchantName={merchantName}
-          completed={request.status === 'COMPLETED'}
+          state={state}
           onClose={() => setAction(null)}
           onDone={() => {
             setAction(null)
