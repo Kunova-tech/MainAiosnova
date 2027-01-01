@@ -6,8 +6,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
+import com.aiosnova.mainaios.onboarding.CreateMerchantPayload.Company;
+import com.aiosnova.mainaios.onboarding.CreateMerchantPayload.Group;
 import com.aiosnova.mainaios.onboarding.CreateMerchantPayload.Owner;
 import com.aiosnova.mainaios.onboarding.MerchantOnboardingRequestRepository.StoredOnboardingRequest;
 import org.slf4j.Logger;
@@ -35,6 +38,7 @@ public class AiosnovaOnboardingService {
         public static final String OWNER_EMAIL_IN_USE = "OWNER_EMAIL_IN_USE";
         private static final String OWNER_IN_ANOTHER_MERCHANT = "OWNER_IN_ANOTHER_MERCHANT";
 
+        private static final String COMPANY_IN_USE = "COMPANY_IN_USE";
         private static final String MERCHANT_NOT_FOUND = "MERCHANT_NOT_FOUND";
         private static final String ADMIN_HEADER = "X-Main-Admin-Id";
 
@@ -186,13 +190,31 @@ public class AiosnovaOnboardingService {
                 return Optional.ofNullable(outcome.merchantId());
         }
 
-        /** A null owner leaves the Owner as they are. */
-        public void updateMerchant(long adminUserId, String merchantId, String merchantName, Owner owner) {
-                requireFound(change(merchantId, () -> client.put()
+        /** The groups and companies a Merchant has in AIOSNova now. */
+        public Organization organization(String merchantId) {
+                return exchange(merchantId,
+                                () -> client.get().uri(onboardingPath + "/{merchantId}/organization", merchantId),
+                                response -> response.body(Organization.class))
+                                .filter(Organization::complete)
+                                .orElseThrow(AiosnovaOnboardingService::missing);
+        }
+
+        /**
+         * A null owner leaves the Owner as they are. AIOSNova adds the groups and companies it does not have yet
+         * and never changes or removes one; its answer is everything the Merchant has afterwards.
+         */
+        public Organization updateMerchant(long adminUserId, String merchantId, MerchantUpdate update) {
+                UpdatedMerchant updated = exchange(merchantId, () -> client.put()
                                 .uri(onboardingPath + "/{merchantId}", merchantId)
                                 .header(ADMIN_HEADER, Long.toString(adminUserId))
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .body(new MerchantUpdate(merchantName, owner))));
+                                .body(update), response -> response.body(UpdatedMerchant.class))
+                                .orElseThrow(AiosnovaOnboardingService::missing);
+                // An AIOSNova that cannot add groups yet ignores them and answers without any.
+                if (updated.organization() == null || !updated.organization().complete()) {
+                        throw unconfirmed();
+                }
+                return updated.organization();
         }
 
         public void disableMerchant(long adminUserId, String merchantId) {
@@ -266,14 +288,20 @@ public class AiosnovaOnboardingService {
 
         /** Returns false when AIOSNova says the Merchant does not exist. AIOSNova accepts every change twice. */
         private boolean change(String merchantId, Supplier<RestClient.RequestHeadersSpec<?>> request) {
+                return exchange(merchantId, request, RestClient.ResponseSpec::toBodilessEntity).isPresent();
+        }
+
+        /** Empty when AIOSNova says the Merchant does not exist. */
+        private <T> Optional<T> exchange(String merchantId, Supplier<RestClient.RequestHeadersSpec<?>> request,
+                        Function<RestClient.ResponseSpec, T> read) {
+                T answer;
                 try {
-                        request.get().retrieve().toBodilessEntity();
-                        return true;
+                        answer = read.apply(request.get().retrieve());
                 } catch (RestClientResponseException exception) {
                         int upstreamStatus = exception.getStatusCode().value();
                         String code = errorCode(exception);
                         if (upstreamStatus == 404 && MERCHANT_NOT_FOUND.equals(code)) {
-                                return false;
+                                return Optional.empty();
                         }
                         log.warn("AIOSNova refused a Merchant change: merchantId={}, upstreamStatus={}, code={}",
                                         merchantId, upstreamStatus, code);
@@ -283,6 +311,8 @@ public class AiosnovaOnboardingService {
                                                 "This Owner email already has an AIOSNova account. Enter another one.";
                                         case OWNER_IN_ANOTHER_MERCHANT ->
                                                 "The Owner also belongs to another merchant, so this one can only stay disabled.";
+                                        case COMPANY_IN_USE ->
+                                                "This merchant already has a company with that code or name. Use another one.";
                                         default -> "The merchant's status in AIOSNova does not allow this. Reload the page.";
                                 });
                         }
@@ -292,13 +322,21 @@ public class AiosnovaOnboardingService {
                                         merchantId, exception.getClass().getSimpleName());
                         throw unconfirmed();
                 }
+                if (answer == null) {
+                        throw unconfirmed();
+                }
+                return Optional.of(answer);
         }
 
         private static void requireFound(boolean found) {
                 if (!found) {
-                        throw new ResponseStatusException(HttpStatus.CONFLICT,
-                                        "This merchant no longer exists in AIOSNova. You can only delete it here.");
+                        throw missing();
                 }
+        }
+
+        private static ResponseStatusException missing() {
+                return new ResponseStatusException(HttpStatus.CONFLICT,
+                                "This merchant no longer exists in AIOSNova. You can only delete it here.");
         }
 
         private static ResponseStatusException unconfirmed() {
@@ -418,7 +456,17 @@ public class AiosnovaOnboardingService {
         public record RequestOutcome(String merchantId) {
         }
 
-        public record MerchantUpdate(String merchantName, Owner owner) {
+        public record MerchantUpdate(
+                        String merchantName, Owner owner, List<Group> groups, List<Company> independentCompanies) {
+        }
+
+        public record Organization(List<Group> groups, List<Company> independentCompanies) {
+                private boolean complete() {
+                        return groups != null && independentCompanies != null;
+                }
+        }
+
+        public record UpdatedMerchant(Organization organization) {
         }
 
         public record NovaCompany(String id, String code, String name) {

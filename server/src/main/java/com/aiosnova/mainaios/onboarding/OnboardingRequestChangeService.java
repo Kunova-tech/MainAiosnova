@@ -9,6 +9,8 @@ import java.util.Optional;
 
 import com.aiosnova.mainaios.audit.AdminAuditRepository;
 import com.aiosnova.mainaios.audit.AdminAuditRepository.Change;
+import com.aiosnova.mainaios.onboarding.AiosnovaOnboardingService.MerchantUpdate;
+import com.aiosnova.mainaios.onboarding.AiosnovaOnboardingService.Organization;
 import com.aiosnova.mainaios.onboarding.AiosnovaOnboardingService.SubmissionResult;
 import com.aiosnova.mainaios.onboarding.CreateMerchantPayload.Company;
 import com.aiosnova.mainaios.onboarding.CreateMerchantPayload.Group;
@@ -61,6 +63,11 @@ public class OnboardingRequestChangeService {
                 audit.findByRequestId(requestId));
     }
 
+    /** What the Merchant has in AIOSNova now, which Main's own record may have missed. */
+    public Organization organization(String requestId) {
+        return requireAiosnova().organization(requireCompleted(requestId).aiosnovaMerchantId());
+    }
+
     public SubmissionResult update(long adminUserId, String requestId, UpdateRequest update) {
         OnboardingRequestRecord request = find(requestId);
         if (update == null || update.version() != request.version()) {
@@ -69,20 +76,25 @@ public class OnboardingRequestChangeService {
         CreateMerchantPayload current = payloadOf(request);
         boolean completed = isCompleted(request);
 
-        // Groups and companies belong to the Merchant once AIOSNova has created it.
-        CreateMerchantPayload changed = new CreateMerchantPayload(
+        CreateMerchantPayload submitted = new CreateMerchantPayload(
                 update.merchantName(),
                 update.owner() == null ? current.owner() : update.owner(),
-                completed || update.groups() == null ? current.groups() : update.groups(),
-                completed || update.independentCompanies() == null
+                update.groups() == null ? current.groups() : update.groups(),
+                update.independentCompanies() == null
                         ? current.independentCompanies() : update.independentCompanies());
-        requests.validate(changed);
+        requests.validate(submitted);
 
+        CreateMerchantPayload changed;
         if (completed) {
-            requireAiosnova().updateMerchant(
-                    adminUserId, request.aiosnovaMerchantId(), changed.merchantName(), update.owner());
+            // AIOSNova only adds groups and companies to a Merchant, so record what it has, not what was sent.
+            Organization organization = requireAiosnova().updateMerchant(
+                    adminUserId, request.aiosnovaMerchantId(), new MerchantUpdate(
+                            submitted.merchantName(), update.owner(), update.groups(), update.independentCompanies()));
+            changed = new CreateMerchantPayload(submitted.merchantName(), submitted.owner(),
+                    organization.groups(), organization.independentCompanies());
         } else {
             requireNotCreated(request);
+            changed = submitted;
         }
 
         transactions.executeWithoutResult(status -> {

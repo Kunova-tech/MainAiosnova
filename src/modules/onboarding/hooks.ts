@@ -3,7 +3,12 @@ import { ApiError } from '@/services/httpClient'
 import type { MerchantLookup } from './components/merchantState'
 import { onboardingApi, type OnboardingRequestDetail } from './services/onboardingApi'
 
-type LoadedRequest = { request: OnboardingRequestDetail; lookup: MerchantLookup }
+type LoadedRequest = {
+  request: OnboardingRequestDetail
+  lookup: MerchantLookup
+  /** Whether the groups and companies are those AIOSNova has now, not the ones Main last recorded. */
+  organizationsCurrent: boolean
+}
 
 /** A request together with what AIOSNova currently says about its merchant. */
 export function useOnboardingRequest(requestId: string) {
@@ -17,15 +22,22 @@ export function useOnboardingRequest(requestId: string) {
     async function load() {
       const request = await onboardingApi.get(requestId, controller.signal)
       let lookup: MerchantLookup
+      let organizationsCurrent = false
       if (request.status === 'COMPLETED') {
-        try {
-          lookup = (await onboardingApi.getOwnerInvitationStatus(requestId, controller.signal)).merchantStatus
-        } catch (cause) {
-          if (cause instanceof ApiError && cause.status === 404) lookup = 'missing'
+        const [status, organizations] = await Promise.allSettled([
+          onboardingApi.getOwnerInvitationStatus(requestId, controller.signal),
+          onboardingApi.getOrganizations(requestId, controller.signal),
+        ])
+        if (status.status === 'fulfilled') lookup = status.value.merchantStatus
+        else if (status.reason instanceof ApiError && status.reason.status === 404) lookup = 'missing'
+        if (organizations.status === 'fulfilled') {
+          const { groups, independentCompanies } = organizations.value
+          request.payload = { ...request.payload, groups, independentCompanies }
+          organizationsCurrent = true
         }
       }
       if (controller.signal.aborted) return
-      setLoaded({ request, lookup })
+      setLoaded({ request, lookup, organizationsCurrent })
       setError('')
     }
 

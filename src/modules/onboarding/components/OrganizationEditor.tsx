@@ -18,7 +18,7 @@ type OrganizationDialog =
   | { kind: 'group'; id?: string; name: string }
   | { kind: 'company'; id?: string; groupId?: string; name: string; code: string }
 
-type ListEntry = { id: string; name: string; detail: string }
+type ListEntry = { id: string; name: string; detail: string; readOnly?: boolean }
 
 function OrganizationList({ entries, label, empty, onOpen }: {
   entries: ListEntry[]
@@ -37,21 +37,26 @@ function OrganizationList({ entries, label, empty, onOpen }: {
 
   return (
     <ul ref={listRef} className="onboarding-organization-list" aria-label={label}>
-      {entries.length ? entries.map(({ id, name, detail }) => (
+      {entries.length ? entries.map(({ id, name, detail, readOnly }) => (
         <li key={id}>
-          <GlassButton className="onboarding-organization-row" aria-haspopup="dialog" onClick={() => onOpen(id)}>
+          {readOnly ? (
+            <div className="onboarding-organization-row onboarding-organization-row--read-only">
+              <span className="onboarding-organization-name" title={name}>{name}</span>
+              <span className="onboarding-organization-detail" title={detail}>{detail}</span>
+            </div>
+          ) : <GlassButton className="onboarding-organization-row" aria-haspopup="dialog" onClick={() => onOpen(id)}>
             <span className="onboarding-organization-name" title={name}>{name}</span>
             <span className="onboarding-organization-detail" title={detail}>{detail}</span>
             <span aria-hidden="true">›</span>
-          </GlassButton>
+          </GlassButton>}
         </li>
       )) : <li className="onboarding-list-empty">{empty}</li>}
     </ul>
   )
 }
 
-function companyRows(companies: CompanyEntry[]) {
-  return companies.map(({ id, name, code }) => ({ id, name, detail: code }))
+function companyRows(companies: CompanyEntry[], lockedIds: ReadonlySet<string>) {
+  return companies.map(({ id, name, code }) => ({ id, name, detail: code, readOnly: lockedIds.has(id) }))
 }
 
 function editorErrors(dialog: OrganizationDialog | null, draft: OrganizationDraft) {
@@ -73,8 +78,10 @@ function editorErrors(dialog: OrganizationDialog | null, draft: OrganizationDraf
   return { name: '', code: '' }
 }
 
-export function OrganizationEditor({ draft, onChange, onDialogChange }: {
+export function OrganizationEditor({ draft, lockedIds, onChange, onDialogChange }: {
   draft: OrganizationDraft
+  /** Groups and companies that cannot be changed or removed. A locked group still takes new companies. */
+  lockedIds: ReadonlySet<string>
   onChange: (draft: OrganizationDraft) => void
   onDialogChange: (open: boolean) => void
 }) {
@@ -174,8 +181,14 @@ export function OrganizationEditor({ draft, onChange, onDialogChange }: {
           <GlassButton aria-label="Add Independent Company" aria-haspopup="dialog" onClick={() => editCompany()}>+ Add Company</GlassButton>
         </header>
         <OrganizationList label="Independent Companies" empty="No independent companies yet."
-          entries={companyRows(independentCompanies)} onOpen={(id) => editCompany(undefined, id)} />
+          entries={companyRows(independentCompanies, lockedIds)} onOpen={(id) => editCompany(undefined, id)} />
       </section>
+
+      {lockedIds.size > 0 && (
+        <p className="onboarding-action-feedback onboarding-organization-note">
+          You can add groups and companies. Existing ones can’t be changed here.
+        </p>
+      )}
 
       <GlassFormDialog
         open={Boolean(selectedGroup || entryEditor)}
@@ -194,8 +207,10 @@ export function OrganizationEditor({ draft, onChange, onDialogChange }: {
               <GlassButton onClick={() => editCompany(selectedGroup.id)}>+ Add Company</GlassButton>
             </header>
             <OrganizationList key={selectedGroup.id} label={`Companies in ${selectedGroup.name}`} empty="No companies yet."
-              entries={companyRows(selectedGroup.companies)} onOpen={(id) => editCompany(selectedGroup.id, id)} />
-            <div><GlassButton onClick={() => openDialog({ kind: 'group', id: selectedGroup.id, name: selectedGroup.name })}>Edit Group</GlassButton></div>
+              entries={companyRows(selectedGroup.companies, lockedIds)} onOpen={(id) => editCompany(selectedGroup.id, id)} />
+            {!lockedIds.has(selectedGroup.id) && (
+              <div><GlassButton onClick={() => openDialog({ kind: 'group', id: selectedGroup.id, name: selectedGroup.name })}>Edit Group</GlassButton></div>
+            )}
           </div>
         ) : entryEditor && (
           <div className="onboarding-dialog-body" ref={dialogBody} onKeyDown={(event) => {

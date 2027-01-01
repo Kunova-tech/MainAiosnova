@@ -2,6 +2,7 @@ package com.aiosnova.mainaios.onboarding;
 
 import com.aiosnova.mainaios.auth.AdminSessionAuthenticationFilter;
 import com.aiosnova.mainaios.auth.AdminSessionRepository.AuthenticatedAdminSession;
+import com.aiosnova.mainaios.onboarding.AiosnovaOnboardingService.Organization;
 import com.aiosnova.mainaios.onboarding.AiosnovaOnboardingService.SubmissionResult;
 import com.aiosnova.mainaios.onboarding.OnboardingRequestChangeService.OnboardingRequestDetail;
 import com.aiosnova.mainaios.onboarding.OnboardingRequestChangeService.UpdateRequest;
@@ -36,6 +37,11 @@ public class OnboardingRequestChangeController {
     @GetMapping
     public ResponseEntity<OnboardingRequestDetail> get(@PathVariable("requestId") String requestId) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.get(requestId));
+    }
+
+    @GetMapping("/organization")
+    public ResponseEntity<Organization> organization(@PathVariable("requestId") String requestId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.organization(requestId));
     }
 
     @PutMapping

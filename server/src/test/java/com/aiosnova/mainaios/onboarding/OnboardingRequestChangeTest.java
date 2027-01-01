@@ -34,6 +34,8 @@ class OnboardingRequestChangeTest {
     private static final Owner OWNER = new Owner("Owner", "owner@example.test", "0123456789");
     private static final Owner OTHER = new Owner("Owner", "other@example.test", "0123456789");
     private static final List<Group> GROUPS = List.of(new Group("Group", List.of()));
+    private static final String ORGANIZATION = "{\"groups\":[{\"id\":\"g1\",\"name\":\"Group\",\"companies\":[]}],"
+            + "\"independentCompanies\":[{\"code\":\"C1\",\"name\":\"Company\"}]}";
     private static final List<Company> COMPANIES = List.of(new Company("C1", "Company"));
 
     private final JsonMapper json = JsonMapper.builder().build();
@@ -105,16 +107,60 @@ class OnboardingRequestChangeTest {
     }
 
     @Test
-    void aCompletedMerchantIsChangedInAiosnovaFirstAndKeepsItsOrganization() {
+    void aCompletedMerchantIsChangedInAiosnovaFirstAndRecordsWhatItHasThere() {
         repository.save("COMPLETED", "m1");
+        answer = "{\"merchantId\":\"m1\",\"organization\":" + ORGANIZATION + "}";
 
         service().update(7, "r1", new UpdateRequest(0, "Renamed", OTHER, List.of(), COMPANIES));
 
         assertEquals(1, calls.size());
         assertTrue(calls.getFirst().startsWith("PUT /merchants/m1 7 "));
+        assertTrue(calls.getFirst().contains("C1"));
         assertTrue(repository.record.payloadJson().contains("Renamed"));
         assertTrue(repository.record.payloadJson().contains("other@example.test"));
-        assertFalse(repository.record.payloadJson().contains("C1"));
+        assertTrue(repository.record.payloadJson().contains("\"Group\""), "A group left out is not removed");
+        assertTrue(repository.record.payloadJson().contains("C1"));
+        assertEquals(List.of("REQUEST_EDITED [merchantName, organization, ownerEmail]"), audited);
+    }
+
+    @Test
+    void nothingIsRecordedWhenAiosnovaCannotAddCompaniesYet() {
+        repository.save("COMPLETED", "m1");
+        answer = "{\"merchantId\":\"m1\",\"merchantStatus\":\"active\"}";
+
+        assertStatus(HttpStatus.BAD_GATEWAY,
+                () -> service().update(7, "r1", new UpdateRequest(0, "Test", null, GROUPS, COMPANIES)));
+
+        assertEquals(0, repository.record.version());
+        assertTrue(audited.isEmpty());
+    }
+
+    @Test
+    void aCompanyInUseIsGivenAsTheReason() {
+        repository.save("COMPLETED", "m1");
+        answerStatus = 409;
+        answer = "{\"code\":\"COMPANY_IN_USE\"}";
+
+        var refused = assertThrows(ResponseStatusException.class,
+                () -> service().update(7, "r1", new UpdateRequest(0, "Test", null, GROUPS, COMPANIES)));
+
+        assertTrue(refused.getReason().contains("already has a company"));
+        assertEquals(0, repository.record.version());
+    }
+
+    @Test
+    void theOrganizationComesFromAiosnova() {
+        repository.save("COMPLETED", "m1");
+        answer = ORGANIZATION;
+
+        assertEquals(COMPANIES, service().organization("r1").independentCompanies());
+        assertTrue(calls.getFirst().startsWith("GET /merchants/m1/organization"));
+
+        answerStatus = 404;
+        answer = "{\"status\":404}";
+        assertStatus(HttpStatus.BAD_GATEWAY, () -> service().organization("r1"));
+        repository.save("PENDING", null);
+        assertStatus(HttpStatus.CONFLICT, () -> service().organization("r1"));
     }
 
     @Test
