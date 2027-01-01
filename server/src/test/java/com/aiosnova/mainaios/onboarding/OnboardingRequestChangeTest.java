@@ -136,6 +136,19 @@ class OnboardingRequestChangeTest {
     }
 
     @Test
+    void anOwnerInAnotherMerchantIsGivenAsTheReason() {
+        repository.save("COMPLETED", "m1");
+        answerStatus = 409;
+        answer = "{\"code\":\"OWNER_IN_ANOTHER_MERCHANT\"}";
+
+        var refused = assertThrows(ResponseStatusException.class, () -> service().delete(7, "r1"));
+
+        assertEquals(HttpStatus.CONFLICT, refused.getStatusCode());
+        assertTrue(refused.getReason().contains("belongs to another merchant"));
+        assertFalse(repository.deleted);
+    }
+
+    @Test
     void aMerchantMissingInAiosnovaCanOnlyBeDeleted() {
         repository.save("COMPLETED", "m1");
         answerStatus = 404;

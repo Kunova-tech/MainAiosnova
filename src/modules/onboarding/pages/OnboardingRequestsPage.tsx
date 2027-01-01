@@ -384,7 +384,7 @@ export function OnboardingRequestsPage() {
       </DataTable>
       {action && (
         <MerchantActionDialog action={action.kind} requestId={action.request.requestId}
-          merchantName={action.request.merchantName} completed={action.request.status === 'COMPLETED'}
+          merchantName={action.request.merchantName} state={merchantState(action.request.status, lookups[action.request.requestId])}
           onDone={handleActionDone} onClose={() => setAction(null)} />
       )}
       {emailRequest && (

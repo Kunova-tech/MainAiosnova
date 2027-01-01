@@ -33,6 +33,7 @@ public class AiosnovaOnboardingService {
 
         /** AIOSNova already has an account with the Owner email. It created nothing, so the email can be changed. */
         public static final String OWNER_EMAIL_IN_USE = "OWNER_EMAIL_IN_USE";
+        private static final String OWNER_IN_ANOTHER_MERCHANT = "OWNER_IN_ANOTHER_MERCHANT";
 
         private static final String MERCHANT_NOT_FOUND = "MERCHANT_NOT_FOUND";
         private static final String ADMIN_HEADER = "X-Main-Admin-Id";
@@ -277,10 +278,13 @@ public class AiosnovaOnboardingService {
                         log.warn("AIOSNova refused a Merchant change: merchantId={}, upstreamStatus={}, code={}",
                                         merchantId, upstreamStatus, code);
                         if (upstreamStatus == 409) {
-                                throw new ResponseStatusException(HttpStatus.CONFLICT,
-                                                OWNER_EMAIL_IN_USE.equals(code)
-                                                                ? "This Owner email already has an AIOSNova account. Enter another one."
-                                                                : "The merchant's status in AIOSNova does not allow this. Reload the page.");
+                                throw new ResponseStatusException(HttpStatus.CONFLICT, switch (code == null ? "" : code) {
+                                        case OWNER_EMAIL_IN_USE ->
+                                                "This Owner email already has an AIOSNova account. Enter another one.";
+                                        case OWNER_IN_ANOTHER_MERCHANT ->
+                                                "The Owner also belongs to another merchant, so this one can only stay disabled.";
+                                        default -> "The merchant's status in AIOSNova does not allow this. Reload the page.";
+                                });
                         }
                         throw unconfirmed();
                 } catch (RestClientException exception) {
