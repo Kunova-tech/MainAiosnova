@@ -36,18 +36,22 @@ export function EditMerchantPage() {
   }
 
   const activated = state === 'active' || state === 'disabled'
+  const created = state !== 'pending'
+  const organizationsLocked = created && !loaded.organizationsCurrent
 
   return (
     <MerchantForm
       title="Edit Merchant"
       backTo={detailPath}
       backLabel={request.payload.merchantName}
-      submitLabel={state === 'pending' ? 'Save and submit' : 'Save'}
+      submitLabel={created ? 'Save' : 'Save and submit'}
       initial={request.payload}
       ownerLocked={activated ? 'The Owner has activated and manages their own details in AIOSNova.' : undefined}
-      organizationLocked={state === 'pending' ? undefined : 'Groups and companies are managed in AIOSNova once the merchant is created.'}
+      organizationLocked={organizationsLocked
+        ? 'Could not load the groups and companies from AIOSNova. Reload the page to add new ones.' : undefined}
+      organizationAddOnly={created}
       onSubmit={async (payload) => {
-        await onboardingApi.update(requestId, request.version, payload, activated)
+        await onboardingApi.update(requestId, request.version, payload, { owner: activated, organizations: organizationsLocked })
         navigate(detailPath, { replace: true })
       }}
     />

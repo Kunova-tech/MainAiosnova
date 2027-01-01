@@ -35,6 +35,10 @@ function toOrganizationDraft(payload?: CreateMerchantPayload): OrganizationDraft
   }
 }
 
+function organizationIds({ groups, independentCompanies }: OrganizationDraft): string[] {
+  return [...groups, ...groups.flatMap(group => group.companies), ...independentCompanies].map(({ id }) => id)
+}
+
 /** A new merchant is named after its first group, or its first company when it has no group. */
 function organizationName({ groups, independentCompanies }: OrganizationDraft): string {
   return (groups[0] ?? independentCompanies[0])?.name ?? ''
@@ -51,12 +55,14 @@ type MerchantFormProps = {
   ownerLocked?: string
   /** Why the groups and companies cannot be changed. */
   organizationLocked?: string
+  /** The groups and companies in `initial` stay as they are; new ones can be added. */
+  organizationAddOnly?: boolean
   /** Navigates away when it succeeds; its error is shown in the form. */
   onSubmit: (payload: CreateMerchantPayload) => Promise<void>
 }
 
 export function MerchantForm({
-  title, backTo, backLabel, submitLabel, initial, ownerLocked, organizationLocked, onSubmit,
+  title, backTo, backLabel, submitLabel, initial, ownerLocked, organizationLocked, organizationAddOnly = false, onSubmit,
 }: MerchantFormProps) {
   const [details, setDetails] = useState({
     merchantName: initial?.merchantName ?? '',
@@ -67,6 +73,7 @@ export function MerchantForm({
   const [blurred, setBlurred] = useState<Partial<Record<DetailField, boolean>>>({})
   const owner = { fullName: details.ownerName, email: details.ownerEmail, phone: details.ownerPhone }
   const [draft, setDraft] = useState<OrganizationDraft>(() => toOrganizationDraft(initial))
+  const [lockedIds] = useState<ReadonlySet<string>>(() => new Set(organizationAddOnly ? organizationIds(draft) : []))
   const merchantName = initial ? details.merchantName : organizationName(draft)
   const errors = merchantDetailsErrors(merchantName, owner)
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -155,7 +162,7 @@ export function MerchantForm({
                     <p className="onboarding-action-feedback">{organizationLocked}</p>
                   </div>
                 ) : (
-                  <OrganizationEditor draft={draft} onDialogChange={setDialogOpen}
+                  <OrganizationEditor draft={draft} lockedIds={lockedIds} onDialogChange={setDialogOpen}
                     onChange={(updated) => { setDraft(updated); setError('') }} />
                 )}
               </div>

@@ -121,13 +121,16 @@ export type OnboardingRequestDetail = {
   history: OnboardingHistoryEntry[]
 }
 
-/** An activated Owner manages their own details, so `owner` is then left out. */
+/**
+ * An activated Owner manages their own details, so `owner` is then left out. Once AIOSNova has created the
+ * merchant, groups and companies it does not have yet are added; leaving them all out changes none.
+ */
 export type OnboardingRequestUpdate = {
   version: number
   merchantName: string
   owner?: CreateMerchantPayload['owner']
-  groups: CreateMerchantPayload['groups']
-  independentCompanies: CompanyDraft[]
+  groups?: CreateMerchantPayload['groups']
+  independentCompanies?: CompanyDraft[]
 }
 
 export type OwnerInvitationResendResult = {
@@ -158,7 +161,7 @@ export function organizationFieldError(
     const error = nameError(trimmed, label)
     if (error) return error
   }
-  return existing.has(trimmed.toLowerCase()) ? `${label} is already in this request.` : ''
+  return existing.has(trimmed.toLowerCase()) ? `${label} is already in use.` : ''
 }
 
 export function organizationError({ groups, independentCompanies }: Organizations): string {
@@ -224,10 +227,28 @@ export const onboardingApi = {
     })
   },
 
-  update(requestId: string, version: number, draft: CreateMerchantPayload, ownerLocked: boolean): Promise<OnboardingSubmissionResult> {
-    const { owner, ...payload } = normalize(draft)
-    validate({ ...payload, owner })
-    const body: OnboardingRequestUpdate = { ...payload, version, ...(ownerLocked ? {} : { owner }) }
+  /** The groups and companies the merchant has in AIOSNova now. */
+  getOrganizations(requestId: string, signal?: AbortSignal): Promise<Organizations> {
+    return apiRequest<Organizations>(`${requestPath(requestId)}/organization`, {
+      auth: true, skipRefresh: true, cache: 'no-store', signal,
+    })
+  },
+
+  update(
+    requestId: string,
+    version: number,
+    draft: CreateMerchantPayload,
+    locked: { owner: boolean; organizations: boolean },
+  ): Promise<OnboardingSubmissionResult> {
+    const payload = normalize(draft)
+    validate(payload)
+    const { merchantName, owner, groups, independentCompanies } = payload
+    const body: OnboardingRequestUpdate = {
+      version,
+      merchantName,
+      ...(locked.owner ? {} : { owner }),
+      ...(locked.organizations ? {} : { groups, independentCompanies }),
+    }
     return apiRequest<OnboardingSubmissionResult>(requestPath(requestId), {
       method: 'PUT', body, auth: true, skipRefresh: true,
     })

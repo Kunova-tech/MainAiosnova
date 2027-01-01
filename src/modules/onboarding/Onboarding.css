@@ -314,6 +314,19 @@
   background: var(--glass-active);
 }
 
+.onboarding-organization-row--read-only {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  align-items: center;
+  gap: .5rem;
+  padding: .5rem .65rem;
+  font-size: var(--text-sm);
+}
+
+.onboarding-organization-note {
+  margin-top: var(--space-4);
+}
+
 .onboarding-organization :is(.onboarding-organization-name, .onboarding-organization-detail),
 .onboarding-dialog-body :is(.onboarding-organization-name, .onboarding-organization-detail) {
   overflow: hidden;
