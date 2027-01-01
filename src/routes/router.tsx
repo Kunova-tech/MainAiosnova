@@ -18,6 +18,9 @@ import { RolesAndAccessPage } from '@/modules/core/identity/pages/RolesAndAccess
 import { ActivityPage } from '@/modules/core/identity/pages/ActivityPage'
 import { OnboardingLayout } from '@/modules/onboarding/OnboardingLayout'
 import { CreateMerchantPage } from '@/modules/onboarding/pages/CreateMerchantPage'
+import { EditMerchantPage } from '@/modules/onboarding/pages/EditMerchantPage'
+import { MerchantDetailPage } from '@/modules/onboarding/pages/MerchantDetailPage'
+import { MerchantsPage } from '@/modules/onboarding/pages/MerchantsPage'
 import { OnboardingRequestsPage } from '@/modules/onboarding/pages/OnboardingRequestsPage'
 
 export function AppRouter() {
@@ -41,6 +44,9 @@ export function AppRouter() {
             <Route path="/" element={<Navigate to="/onboarding/requests" replace />} />
             <Route path="/onboarding/requests" element={<OnboardingRequestsPage />} />
             <Route path="/onboarding/requests/new" element={<CreateMerchantPage />} />
+            <Route path="/onboarding/requests/:requestId" element={<MerchantDetailPage />} />
+            <Route path="/onboarding/requests/:requestId/edit" element={<EditMerchantPage />} />
+            <Route path="/merchants" element={<MerchantsPage />} />
           </Route>
           <Route element={<AppShell />}>
             <Route path="/mfa/setup" element={<MfaSetupPage />} />

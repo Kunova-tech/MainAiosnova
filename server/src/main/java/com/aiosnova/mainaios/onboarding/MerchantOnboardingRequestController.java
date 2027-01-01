@@ -1,8 +1,10 @@
 package com.aiosnova.mainaios.onboarding;
 
 import java.util.List;
+import java.util.Map;
 
 import com.aiosnova.mainaios.onboarding.MerchantOnboardingRequestRepository.OnboardingRequestSummary;
+import com.aiosnova.mainaios.audit.AdminAuditRepository;
 import com.aiosnova.mainaios.auth.AdminSessionAuthenticationFilter;
 import com.aiosnova.mainaios.auth.AdminSessionRepository.AuthenticatedAdminSession;
 import com.aiosnova.mainaios.onboarding.AiosnovaOnboardingService.SubmissionResult;
@@ -25,9 +27,16 @@ import org.springframework.web.bind.annotation.RestController;
 public class MerchantOnboardingRequestController {
 
     private final MerchantOnboardingRequestService service;
+    private final OnboardingRequestChangeService changes;
+    private final AdminAuditRepository audit;
 
-    public MerchantOnboardingRequestController(MerchantOnboardingRequestService service) {
+    public MerchantOnboardingRequestController(
+            MerchantOnboardingRequestService service,
+            OnboardingRequestChangeService changes,
+            AdminAuditRepository audit) {
         this.service = service;
+        this.changes = changes;
+        this.audit = audit;
     }
 
     @PostMapping
@@ -39,6 +48,7 @@ public class MerchantOnboardingRequestController {
         }
 
         CreatedOnboardingRequest request = service.create(session.adminUserId(), payload);
+        audit.record(session.adminUserId(), "REQUEST_CREATED", request.requestId(), Map.of());
         return ResponseEntity.status(HttpStatus.CREATED).body(request);
     }
 
@@ -61,7 +71,8 @@ public class MerchantOnboardingRequestController {
             return unauthorized();
         }
 
-        return ResponseEntity.ok(service.changeOwnerEmail(requestId, change.ownerEmail()));
+        return ResponseEntity.ok(changes.changeOwnerEmail(
+                session.adminUserId(), requestId, change.ownerEmail()));
     }
 
     public record OwnerEmailChange(String ownerEmail) {}

@@ -2,6 +2,7 @@ package com.aiosnova.mainaios.onboarding;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -57,6 +58,7 @@ public class MerchantOnboardingRequestRepository {
                     aiosnova_merchant_id,
                     failure_reason
                 FROM merchant_onboarding_requests
+                WHERE deleted_at IS NULL
                 ORDER BY created_at DESC, id DESC
                 """,
                 MerchantOnboardingRequestRepository::mapSummary
@@ -75,10 +77,20 @@ public class MerchantOnboardingRequestRepository {
                     failure_reason
                 FROM merchant_onboarding_requests
                 WHERE request_id = ?
+                  AND deleted_at IS NULL
                 """,
                 MerchantOnboardingRequestRepository::mapRequest,
                 requestId
         ).stream().findFirst();
+    }
+
+    public Optional<String> findRequestIdByMerchantId(String aiosnovaMerchantId) {
+        return jdbc.queryForList("""
+                SELECT request_id
+                FROM merchant_onboarding_requests
+                WHERE aiosnova_merchant_id = ?
+                  AND deleted_at IS NULL
+                """, String.class, aiosnovaMerchantId).stream().findFirst();
     }
 
     public boolean markCompleted(
@@ -93,6 +105,7 @@ public class MerchantOnboardingRequestRepository {
                 WHERE request_id = ?
                   AND status = 'PENDING'
                   AND aiosnova_merchant_id IS NULL
+                  AND deleted_at IS NULL
                 """,
                 aiosnovaMerchantId,
                 requestId
@@ -123,16 +136,65 @@ public class MerchantOnboardingRequestRepository {
         return jdbc.update("""
                 UPDATE merchant_onboarding_requests
                 SET payload = ?,
-                    failure_reason = NULL
+                    failure_reason = NULL,
+                    version = version + 1
                 WHERE request_id = ?
                   AND status = 'PENDING'
                   AND aiosnova_merchant_id IS NULL
                   AND failure_reason = ?
+                  AND deleted_at IS NULL
                 """,
                 payloadJson,
                 requestId,
                 failureReason
         ) == 1;
+    }
+
+    public Optional<OnboardingRequestRecord> findRecord(String requestId) {
+        return jdbc.query("""
+                SELECT r.request_id, r.payload, r.status, r.aiosnova_merchant_id, r.failure_reason,
+                       r.version, r.created_at, u.email AS created_by_email
+                FROM merchant_onboarding_requests r
+                JOIN admin_users u ON u.id = r.created_by
+                WHERE r.request_id = ?
+                  AND r.deleted_at IS NULL
+                """,
+                (rs, rowNum) -> new OnboardingRequestRecord(
+                        rs.getString("request_id"),
+                        rs.getString("payload"),
+                        rs.getString("status"),
+                        rs.getString("aiosnova_merchant_id"),
+                        rs.getString("failure_reason"),
+                        rs.getInt("version"),
+                        rs.getString("created_by_email"),
+                        rs.getTimestamp("created_at").toInstant()
+                ),
+                requestId
+        ).stream().findFirst();
+    }
+
+    public boolean replacePayload(String requestId, String status, int version, String payloadJson) {
+        return jdbc.update("""
+                UPDATE merchant_onboarding_requests
+                SET payload = ?,
+                    failure_reason = NULL,
+                    version = version + 1
+                WHERE request_id = ?
+                  AND status = ?
+                  AND version = ?
+                  AND deleted_at IS NULL
+                """, payloadJson, requestId, status, version) == 1;
+    }
+
+    public boolean markDeleted(String requestId, int version) {
+        return jdbc.update("""
+                UPDATE merchant_onboarding_requests
+                SET deleted_at = CURRENT_TIMESTAMP,
+                    version = version + 1
+                WHERE request_id = ?
+                  AND version = ?
+                  AND deleted_at IS NULL
+                """, requestId, version) == 1;
     }
 
     private static OnboardingRequestSummary mapSummary(
@@ -173,6 +235,17 @@ public class MerchantOnboardingRequestRepository {
             String status,
             String aiosnovaMerchantId,
             String failureReason
+    ) {}
+
+    public record OnboardingRequestRecord(
+            String requestId,
+            String payloadJson,
+            String status,
+            String aiosnovaMerchantId,
+            String failureReason,
+            int version,
+            String createdBy,
+            Instant createdAt
     ) {}
 
     public record StoredOnboardingRequest(

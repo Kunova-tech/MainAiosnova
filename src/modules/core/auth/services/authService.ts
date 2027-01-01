@@ -101,6 +101,7 @@ type MainSessionResponse = {
   adminUserId: number
   email: string
   expiresAt: string
+  superAdmin: boolean
   sessionToken?: string
 }
 
@@ -111,6 +112,7 @@ function toMainSessionUser(admin: MainSessionResponse) {
     name: admin.email,
     mfaEnabled: true,
     profileComplete: true,
+    superAdmin: admin.superAdmin,
   }
 }
 

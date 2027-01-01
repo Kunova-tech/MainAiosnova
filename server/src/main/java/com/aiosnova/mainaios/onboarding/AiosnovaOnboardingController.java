@@ -1,5 +1,8 @@
 package com.aiosnova.mainaios.onboarding;
 
+import java.util.Map;
+
+import com.aiosnova.mainaios.audit.AdminAuditRepository;
 import com.aiosnova.mainaios.auth.AdminSessionAuthenticationFilter;
 import com.aiosnova.mainaios.auth.AdminSessionRepository.AuthenticatedAdminSession;
 import com.aiosnova.mainaios.onboarding.AiosnovaOnboardingService.SubmissionResult;
@@ -25,9 +28,11 @@ import com.aiosnova.mainaios.onboarding.AiosnovaOnboardingService.OwnerInvitatio
 public class AiosnovaOnboardingController {
 
         private final AiosnovaOnboardingService service;
+        private final AdminAuditRepository audit;
 
-        public AiosnovaOnboardingController(AiosnovaOnboardingService service) {
+        public AiosnovaOnboardingController(AiosnovaOnboardingService service, AdminAuditRepository audit) {
                 this.service = service;
+                this.audit = audit;
         }
 
         @PostMapping("/{requestId}/submit")
@@ -41,6 +46,7 @@ public class AiosnovaOnboardingController {
                 }
 
                 SubmissionResult result = service.submit(requestId);
+                audit.record(session.adminUserId(), "REQUEST_SUBMITTED", requestId, Map.of());
                 HttpStatus status = "PENDING".equals(result.status())
                                 ? HttpStatus.ACCEPTED
                                 : HttpStatus.OK;
@@ -74,6 +80,7 @@ public class AiosnovaOnboardingController {
                 }
 
                 OwnerInvitationResendResult result = service.resendOwnerInvitation(requestId);
+                audit.record(session.adminUserId(), "INVITATION_RESENT", requestId, Map.of());
                 HttpStatus responseStatus = "pending".equals(result.invitationStatus())
                                 ? HttpStatus.ACCEPTED
                                 : HttpStatus.OK;

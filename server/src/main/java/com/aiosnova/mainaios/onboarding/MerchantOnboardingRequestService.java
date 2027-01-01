@@ -112,13 +112,18 @@ public class MerchantOnboardingRequestService {
                     HttpStatus.CONFLICT, "The Owner email of this request cannot be changed");
         }
 
-        return aiosnova
-                .map(service -> submitSavedRequest(service, requestId))
-                .orElseGet(() -> new SubmissionResult(requestId, "PENDING", null, null));
+        return submitSaved(requestId);
     }
 
     public List<OnboardingRequestSummary> list() {
         return repository.findAll();
+    }
+
+    /** Submits a saved request again. It stays PENDING for a retry when AIOSNova does not take it. */
+    SubmissionResult submitSaved(String requestId) {
+        return aiosnova
+                .map(service -> submitSavedRequest(service, requestId))
+                .orElseGet(() -> new SubmissionResult(requestId, "PENDING", null, null));
     }
 
     private SubmissionResult submitSavedRequest(
@@ -146,7 +151,7 @@ public class MerchantOnboardingRequestService {
         }
     }
 
-    private void validate(CreateMerchantPayload payload) {
+    void validate(CreateMerchantPayload payload) {
         if (payload == null) {
             throw badRequest("Request body is required.");
         }

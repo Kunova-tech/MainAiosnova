@@ -4,13 +4,18 @@ import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Supplier;
 
+import com.aiosnova.mainaios.onboarding.CreateMerchantPayload.Owner;
 import com.aiosnova.mainaios.onboarding.MerchantOnboardingRequestRepository.StoredOnboardingRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -28,6 +33,9 @@ public class AiosnovaOnboardingService {
 
         /** AIOSNova already has an account with the Owner email. It created nothing, so the email can be changed. */
         public static final String OWNER_EMAIL_IN_USE = "OWNER_EMAIL_IN_USE";
+
+        private static final String MERCHANT_NOT_FOUND = "MERCHANT_NOT_FOUND";
+        private static final String ADMIN_HEADER = "X-Main-Admin-Id";
 
         private static final Logger log = LoggerFactory.getLogger(AiosnovaOnboardingService.class);
 
@@ -146,12 +154,152 @@ public class AiosnovaOnboardingService {
         }
 
         private static boolean isOwnerEmailInUse(RestClientResponseException exception) {
+                return OWNER_EMAIL_IN_USE.equals(errorCode(exception));
+        }
+
+        private static String errorCode(RestClientResponseException exception) {
                 try {
                         AiosNovaOnboardingError error = exception.getResponseBodyAs(AiosNovaOnboardingError.class);
-                        return error != null && OWNER_EMAIL_IN_USE.equals(error.code());
+                        return error == null ? null : error.code();
                 } catch (RuntimeException unreadable) {
-                        return false;
+                        return null;
                 }
+        }
+
+        /** The Merchant AIOSNova created for a request, when Main may have missed the answer. */
+        public Optional<String> findCreatedMerchant(String requestId) {
+                RequestOutcome outcome;
+                try {
+                        outcome = client.get()
+                                        .uri(onboardingPath + "?requestId={requestId}", requestId)
+                                        .retrieve()
+                                        .body(RequestOutcome.class);
+                } catch (RestClientException exception) {
+                        log.warn("AIOSNova request outcome could not be read: requestId={}, exceptionType={}",
+                                        requestId, exception.getClass().getSimpleName());
+                        throw unconfirmed();
+                }
+                if (outcome == null) {
+                        throw unconfirmed();
+                }
+                return Optional.ofNullable(outcome.merchantId());
+        }
+
+        /** A null owner leaves the Owner as they are. */
+        public void updateMerchant(long adminUserId, String merchantId, String merchantName, Owner owner) {
+                requireFound(change(merchantId, () -> client.put()
+                                .uri(onboardingPath + "/{merchantId}", merchantId)
+                                .header(ADMIN_HEADER, Long.toString(adminUserId))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .body(new MerchantUpdate(merchantName, owner))));
+        }
+
+        public void disableMerchant(long adminUserId, String merchantId) {
+                requireFound(change(merchantId, () -> client.post()
+                                .uri(onboardingPath + "/{merchantId}/disable", merchantId)
+                                .header(ADMIN_HEADER, Long.toString(adminUserId))));
+        }
+
+        public void enableMerchant(long adminUserId, String merchantId) {
+                requireFound(change(merchantId, () -> client.post()
+                                .uri(onboardingPath + "/{merchantId}/enable", merchantId)
+                                .header(ADMIN_HEADER, Long.toString(adminUserId))));
+        }
+
+        /** Also succeeds when AIOSNova no longer has the Merchant, so Main can drop its request. */
+        public void deleteMerchant(long adminUserId, String merchantId) {
+                change(merchantId, () -> client.delete()
+                                .uri(onboardingPath + "/{merchantId}", merchantId)
+                                .header(ADMIN_HEADER, Long.toString(adminUserId)));
+        }
+
+        /** Every Merchant in AIOSNova with its groups and companies, whoever onboarded it. */
+        public List<NovaMerchant> listMerchants() {
+                try {
+                        List<NovaMerchant> merchants = client.get()
+                                        .uri(onboardingPath + "/all")
+                                        .retrieve()
+                                        .body(new ParameterizedTypeReference<>() {});
+                        if (merchants != null) {
+                                return merchants;
+                        }
+                } catch (RestClientException exception) {
+                        log.warn("AIOSNova Merchants could not be read: exceptionType={}",
+                                        exception.getClass().getSimpleName());
+                }
+                throw new ResponseStatusException(
+                                HttpStatus.BAD_GATEWAY, "Could not read the merchants from AIOSNova. Try again.");
+        }
+
+        /** Asks AIOSNova for a one-time link into a Merchant. The link is a credential: never log it. */
+        public MerchantEntry openMerchant(long adminUserId, String merchantId, String groupId, String companyId) {
+                MerchantEntry entry;
+                try {
+                        entry = client.post()
+                                        .uri(onboardingPath + "/{merchantId}/support-access", merchantId)
+                                        .header(ADMIN_HEADER, Long.toString(adminUserId))
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .body(new MerchantEntryTarget(groupId, companyId))
+                                        .retrieve()
+                                        .body(MerchantEntry.class);
+                } catch (RestClientResponseException exception) {
+                        int upstreamStatus = exception.getStatusCode().value();
+                        log.warn("AIOSNova refused entry to a Merchant: merchantId={}, upstreamStatus={}",
+                                        merchantId, upstreamStatus);
+                        if (upstreamStatus == 409
+                                        || (upstreamStatus == 404 && MERCHANT_NOT_FOUND.equals(errorCode(exception)))) {
+                                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                                "This merchant was disabled or changed. Reload the page.");
+                        }
+                        throw unconfirmed();
+                } catch (RestClientException exception) {
+                        log.warn("AIOSNova entry to a Merchant failed: merchantId={}, exceptionType={}",
+                                        merchantId, exception.getClass().getSimpleName());
+                        throw unconfirmed();
+                }
+                if (entry == null || entry.url() == null || entry.merchantName() == null) {
+                        throw unconfirmed();
+                }
+                return entry;
+        }
+
+        /** Returns false when AIOSNova says the Merchant does not exist. AIOSNova accepts every change twice. */
+        private boolean change(String merchantId, Supplier<RestClient.RequestHeadersSpec<?>> request) {
+                try {
+                        request.get().retrieve().toBodilessEntity();
+                        return true;
+                } catch (RestClientResponseException exception) {
+                        int upstreamStatus = exception.getStatusCode().value();
+                        String code = errorCode(exception);
+                        if (upstreamStatus == 404 && MERCHANT_NOT_FOUND.equals(code)) {
+                                return false;
+                        }
+                        log.warn("AIOSNova refused a Merchant change: merchantId={}, upstreamStatus={}, code={}",
+                                        merchantId, upstreamStatus, code);
+                        if (upstreamStatus == 409) {
+                                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                                OWNER_EMAIL_IN_USE.equals(code)
+                                                                ? "This Owner email already has an AIOSNova account. Enter another one."
+                                                                : "The merchant's status in AIOSNova does not allow this. Reload the page.");
+                        }
+                        throw unconfirmed();
+                } catch (RestClientException exception) {
+                        log.warn("AIOSNova Merchant change could not be confirmed: merchantId={}, exceptionType={}",
+                                        merchantId, exception.getClass().getSimpleName());
+                        throw unconfirmed();
+                }
+        }
+
+        private static void requireFound(boolean found) {
+                if (!found) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                        "This merchant no longer exists in AIOSNova. You can only delete it here.");
+                }
+        }
+
+        private static ResponseStatusException unconfirmed() {
+                return new ResponseStatusException(
+                                HttpStatus.BAD_GATEWAY, "AIOSNova did not confirm this. Try again.");
         }
 
         private StoredOnboardingRequest findRequest(String requestId) {
@@ -256,10 +404,39 @@ public class AiosnovaOnboardingService {
                         Instant expiresAt,
                         boolean invitationExpired,
                         boolean ownerActivated,
-                        boolean canResend) {
+                        boolean canResend,
+                        String merchantStatus) {
         }
 
         public record AiosNovaOnboardingResponse(String merchantId) {
+        }
+
+        public record RequestOutcome(String merchantId) {
+        }
+
+        public record MerchantUpdate(String merchantName, Owner owner) {
+        }
+
+        public record NovaCompany(String id, String code, String name) {
+        }
+
+        public record NovaGroup(String id, String name, List<NovaCompany> companies) {
+        }
+
+        public record NovaMerchant(
+                        String id,
+                        String name,
+                        String status,
+                        String ownerName,
+                        String ownerEmail,
+                        List<NovaGroup> groups,
+                        List<NovaCompany> independentCompanies) {
+        }
+
+        public record MerchantEntryTarget(String groupId, String companyId) {
+        }
+
+        public record MerchantEntry(String url, String merchantName, String targetName) {
         }
 
         public record AiosNovaOnboardingError(String code) {

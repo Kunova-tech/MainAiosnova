@@ -348,6 +348,7 @@ const UTILITY_ICONS: Record<string, (props: IconProps) => ReactNode> = {
 }
 
 const MODULE_ICONS: Record<string, (props: IconProps) => ReactNode> = {
+  Merchants: IconStore,
   Dashboard: IconLayout,
   AI: IconSpark,
   CRM: IconCrm,

@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { IconPaperPlane, IconPencil, IconRefresh } from '@/components/icons/Icons'
 import { DataTable } from '@/components/ui/DataTable'
 import { FormField } from '@/components/ui/FormField'
 import { GlassFormDialog } from '@/components/ui/GlassFormDialog'
 import { IconButton } from '@/components/ui/IconButton'
+import { RowMenu } from '@/components/ui/RowMenu'
 import { TablePanel } from '@/components/ui/TablePanel'
 import { TextField } from '@/components/ui/TextField'
 import { ApiError } from '@/services/httpClient'
+import { MerchantActionDialog, type MerchantAction } from '../components/MerchantActionDialog'
+import { allowedActions, merchantState, MerchantStateBadge, type MerchantLookup } from '../components/merchantState'
 import {
   onboardingApi, ownerEmailError, type OnboardingRequest, type OnboardingSubmissionResult,
 } from '../services/onboardingApi'
@@ -21,9 +24,11 @@ type RowSubmission = {
 function ResendOwnerInvitationAction({
   requestId,
   merchantName,
+  onLookup,
 }: {
   requestId: string
   merchantName: string
+  onLookup: (requestId: string, lookup: MerchantLookup) => void
 }) {
   const [canResend, setCanResend] = useState(false)
   const [retrying, setRetrying] = useState(false)
@@ -41,17 +46,20 @@ function ResendOwnerInvitationAction({
         if (controller.signal.aborted) return
         setCanResend(status.canResend)
         setStatusError('')
+        onLookup(requestId, status.merchantStatus)
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return
         setCanResend(false)
-        setStatusError(cause instanceof ApiError && cause.status === 404
+        const missing = cause instanceof ApiError && cause.status === 404
+        onLookup(requestId, missing ? 'missing' : undefined)
+        setStatusError(missing
           ? ''
           : 'Could not check the Owner invitation status.')
       })
 
     return () => controller.abort()
-  }, [requestId, statusVersion])
+  }, [requestId, statusVersion, onLookup])
 
   async function handleResend() {
     if (!canResend || inFlight.current) return
@@ -176,7 +184,25 @@ export function OnboardingRequestsPage() {
   const [error, setError] = useState(false)
   const [submissions, setSubmissions] = useState<Record<string, RowSubmission>>({})
   const [emailRequest, setEmailRequest] = useState<OnboardingRequest | null>(null)
+  const [lookups, setLookups] = useState<Record<string, MerchantLookup>>({})
+  const [action, setAction] = useState<{ kind: MerchantAction; request: OnboardingRequest } | null>(null)
+  const navigate = useNavigate()
   const inFlight = useRef(new Set<string>())
+
+  const handleLookup = useCallback((requestId: string, lookup: MerchantLookup) => {
+    setLookups((current) => ({ ...current, [requestId]: lookup }))
+  }, [])
+
+  function handleActionDone() {
+    if (!action) return
+    const { kind, request: { requestId } } = action
+    setAction(null)
+    if (kind === 'delete') {
+      setRequests((current) => current?.filter((request) => request.requestId !== requestId) ?? null)
+    } else {
+      handleLookup(requestId, kind === 'enable' ? 'active' : 'disabled')
+    }
+  }
 
   useEffect(() => {
     let ignore = false
@@ -272,12 +298,15 @@ export function OnboardingRequestsPage() {
           {requests?.length ? requests.map((request) => {
             const { requestId, merchantName, ownerEmail, status } = request
             const submission = submissions[requestId]
+            const merchant = merchantState(status, lookups[requestId])
+            const allowed = allowedActions(merchant)
+            const detailPath = `/onboarding/requests/${encodeURIComponent(requestId)}`
             const emailInUse = status === 'PENDING' && request.failureReason === 'OWNER_EMAIL_IN_USE'
             const pendingAfterCreate = status === 'PENDING' && !emailInUse && state?.pendingRequestId === requestId && !submission
 
             return (
               <tr key={requestId}>
-                <td>{merchantName}</td>
+                <td><Link className="onboarding-merchant-link" to={detailPath}>{merchantName}</Link></td>
                 <td>
                   {ownerEmail}
                   {emailInUse && !submission?.submitting && (
@@ -287,12 +316,12 @@ export function OnboardingRequestsPage() {
                   )}
                 </td>
                 <td>
-                  <span className="onboarding-request-status">{status}</span>
+                  <MerchantStateBadge state={merchant} />
                 </td>
                 <td className="onboarding-actions-column">
                   <div className="onboarding-row-actions">
-                    {status === 'PENDING' && (
-                      <div className="onboarding-row-buttons">
+                    <div className="onboarding-row-buttons">
+                      {status === 'PENDING' && (<>
                         {emailInUse && (
                           <IconButton
                             type="button"
@@ -312,15 +341,27 @@ export function OnboardingRequestsPage() {
                         >
                           <IconPaperPlane aria-hidden="true" />
                         </IconButton>
-                      </div>
-                    )}
+                      </>)}
 
-                    {status === 'COMPLETED' && (
-                      <ResendOwnerInvitationAction
-                        requestId={requestId}
-                        merchantName={merchantName}
+                      {status === 'COMPLETED' && (
+                        <ResendOwnerInvitationAction
+                          requestId={requestId}
+                          merchantName={merchantName}
+                          onLookup={handleLookup}
+                        />
+                      )}
+                      <RowMenu
+                        label={`Actions for ${merchantName}`}
+                        disabled={submission?.submitting}
+                        items={[
+                          { id: 'view', label: 'View details', onSelect: () => navigate(detailPath) },
+                          ...(allowed.edit ? [{ id: 'edit', label: 'Edit', onSelect: () => navigate(`${detailPath}/edit`) }] : []),
+                          ...(allowed.enable ? [{ id: 'enable', label: 'Enable', onSelect: () => setAction({ kind: 'enable', request }) }] : []),
+                          ...(allowed.disable ? [{ id: 'disable', label: 'Disable', destructive: true, onSelect: () => setAction({ kind: 'disable', request }) }] : []),
+                          ...(allowed.delete ? [{ id: 'delete', label: 'Delete', destructive: true, onSelect: () => setAction({ kind: 'delete', request }) }] : []),
+                        ]}
                       />
-                    )}
+                    </div>
                     {submission?.message && (
                       <p className="onboarding-action-feedback" role="status">{submission.message}</p>
                     )}
@@ -341,6 +382,11 @@ export function OnboardingRequestsPage() {
           )}
         </tbody>
       </DataTable>
+      {action && (
+        <MerchantActionDialog action={action.kind} requestId={action.request.requestId}
+          merchantName={action.request.merchantName} completed={action.request.status === 'COMPLETED'}
+          onDone={handleActionDone} onClose={() => setAction(null)} />
+      )}
       {emailRequest && (
         <ChangeOwnerEmailDialog
           request={emailRequest}
