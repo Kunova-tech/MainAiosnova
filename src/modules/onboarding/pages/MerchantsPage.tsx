@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { IconChevronDown } from '@/components/icons/Icons'
 import { Alert } from '@/components/ui/Alert'
 import { DataTable } from '@/components/ui/DataTable'
 import { GlassButton } from '@/components/ui/GlassButton'
@@ -26,11 +27,21 @@ function search(merchants: NovaMerchant[], query: string): NovaMerchant[] {
   })
 }
 
+function contents({ groups, independentCompanies }: NovaMerchant): string {
+  const companies = groups.reduce((total, group) => total + group.companies.length, independentCompanies.length)
+  const parts = [
+    groups.length && `${groups.length} ${groups.length === 1 ? 'group' : 'groups'}`,
+    companies && `${companies} ${companies === 1 ? 'company' : 'companies'}`,
+  ]
+  return parts.filter(Boolean).join(' · ')
+}
+
 export function MerchantsPage() {
   const [merchants, setMerchants] = useState<NovaMerchant[] | null>(null)
   const [query, setQuery] = useState('')
   const [error, setError] = useState('')
   const [entering, setEntering] = useState('')
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
 
   useEffect(() => {
     const controller = new AbortController()
@@ -41,6 +52,14 @@ export function MerchantsPage() {
   }, [])
 
   const shown = useMemo(() => search(merchants ?? [], query), [merchants, query])
+
+  function toggle(id: string) {
+    setOpened(current => {
+      const next = new Set(current)
+      if (!next.delete(id)) next.add(id)
+      return next
+    })
+  }
 
   async function enter(target: EntryTarget) {
     // Browsers only allow a new tab during the click itself, before the link is known.
@@ -98,38 +117,55 @@ export function MerchantsPage() {
       )}
     >
       {error && <Alert variant="error">{error}</Alert>}
-      <DataTable className="onboarding-table" ariaLabel="Merchants" ariaBusy={merchants === null && !error}>
+      <DataTable className="onboarding-table" tableClassName="onboarding-tree-table" ariaLabel="Merchants" ariaBusy={merchants === null && !error}>
         <thead>
           <tr>
             <th scope="col">Name</th>
-            <th scope="col">Type</th>
+            <th scope="col">Groups and companies</th>
             <th scope="col">Status</th>
             <th scope="col" className="onboarding-actions-column">Actions</th>
           </tr>
         </thead>
-        {shown.map(merchant => (
-          <tbody key={merchant.id}>
-            <tr className="onboarding-tree-merchant">
-              <td>
-                <strong>{merchant.name}</strong>
-                <p className="onboarding-action-feedback">{merchant.ownerEmail}</p>
-              </td>
-              <td>Merchant</td>
-              <td><MerchantStateBadge state={merchantState('COMPLETED', merchant.status)} /></td>
-              {enterCell(merchant.name, { merchantId: merchant.id }, merchant.status === 'disabled')}
-            </tr>
-            {merchant.groups.flatMap(group => [
-              <tr key={group.id}>
-                <td><div className="onboarding-tree-level-1">{group.name}</div></td>
-                <td>Group</td>
-                <td />
-                {enterCell(group.name, { merchantId: merchant.id, groupId: group.id }, merchant.status === 'disabled')}
-              </tr>,
-              ...companyRows(merchant, group.companies, 2),
-            ])}
-            {companyRows(merchant, merchant.independentCompanies, 1)}
-          </tbody>
-        ))}
+        {shown.map(merchant => {
+          const inside = contents(merchant)
+          // The search cut this merchant down to what matches inside it, so show that.
+          const narrowed = !merchants?.includes(merchant)
+          const open = narrowed || opened.has(merchant.id)
+          const title = (
+            <span>
+              <strong>{merchant.name}</strong>
+              <span className="onboarding-action-feedback onboarding-tree-owner">{merchant.ownerEmail}</span>
+            </span>
+          )
+          return (
+            <tbody key={merchant.id} className="onboarding-tree">
+              <tr className={open ? 'onboarding-tree-merchant' : undefined}>
+                <td>
+                  {inside && !narrowed ? (
+                    <button type="button" className="onboarding-tree-toggle" aria-expanded={open}
+                      onClick={() => toggle(merchant.id)}>
+                      <IconChevronDown width={18} height={18} />
+                      {title}
+                    </button>
+                  ) : <div className="onboarding-tree-title">{title}</div>}
+                </td>
+                <td>{!narrowed && inside}</td>
+                <td><MerchantStateBadge state={merchantState('COMPLETED', merchant.status)} /></td>
+                {enterCell(merchant.name, { merchantId: merchant.id }, merchant.status === 'disabled')}
+              </tr>
+              {open && merchant.groups.flatMap(group => [
+                <tr key={group.id}>
+                  <td><div className="onboarding-tree-level-1">{group.name}</div></td>
+                  <td>Group</td>
+                  <td />
+                  {enterCell(group.name, { merchantId: merchant.id, groupId: group.id }, merchant.status === 'disabled')}
+                </tr>,
+                ...companyRows(merchant, group.companies, 2),
+              ])}
+              {open && companyRows(merchant, merchant.independentCompanies, 1)}
+            </tbody>
+          )
+        })}
         {!shown.length && (
           <tbody>
             <tr>
