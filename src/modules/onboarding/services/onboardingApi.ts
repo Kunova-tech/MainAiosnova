@@ -95,6 +95,39 @@ export type OwnerInvitationStatus = {
   invitationExpired: boolean
   ownerActivated: boolean
   canResend: boolean
+  /** Missing while AIOSNova runs an older version. */
+  merchantStatus?: MerchantStatus
+}
+
+export type MerchantStatus = 'pending' | 'active' | 'disabled'
+
+export type OnboardingHistoryEntry = {
+  id: number
+  action: string
+  adminEmail: string
+  changes: Record<string, { from: string | null; to: string | null }>
+  at: string
+}
+
+export type OnboardingRequestDetail = {
+  requestId: string
+  payload: CreateMerchantPayload
+  status: OnboardingStatus
+  aiosnovaMerchantId: string | null
+  failureReason: OnboardingFailureReason
+  version: number
+  createdBy: string
+  createdAt: string
+  history: OnboardingHistoryEntry[]
+}
+
+/** An activated Owner manages their own details, so `owner` is then left out. */
+export type OnboardingRequestUpdate = {
+  version: number
+  merchantName: string
+  owner?: CreateMerchantPayload['owner']
+  groups: CreateMerchantPayload['groups']
+  independentCompanies: CompanyDraft[]
 }
 
 export type OwnerInvitationResendResult = {
@@ -107,7 +140,7 @@ function normalizeCompany({ code, name }: CompanyDraft): CompanyDraft {
   return { code: code.trim(), name: name.trim() }
 }
 
-type Organizations = Pick<CreateMerchantPayload, 'groups' | 'independentCompanies'>
+export type Organizations = Pick<CreateMerchantPayload, 'groups' | 'independentCompanies'>
 
 export function organizationFieldError(
   value: string,
@@ -156,6 +189,26 @@ function validate(payload: CreateMerchantPayload) {
   if (orgError) throw new Error(orgError)
 }
 
+function normalize(draft: CreateMerchantPayload): CreateMerchantPayload {
+  return {
+    merchantName: draft.merchantName.trim(),
+    owner: {
+      fullName: draft.owner.fullName.trim(),
+      email: draft.owner.email.trim(),
+      phone: draft.owner.phone,
+    },
+    groups: draft.groups.map(({ name, companies }) => ({
+      name: name.trim(),
+      companies: companies.map(normalizeCompany),
+    })),
+    independentCompanies: draft.independentCompanies.map(normalizeCompany),
+  }
+}
+
+function requestPath(requestId: string): string {
+  return `${REQUESTS_PATH}/${encodeURIComponent(requestId)}`
+}
+
 export const onboardingApi = {
   list(): Promise<OnboardingRequest[]> {
     return apiRequest<OnboardingRequest[]>(REQUESTS_PATH, {
@@ -165,21 +218,33 @@ export const onboardingApi = {
     })
   },
 
-  async create(draft: CreateMerchantPayload): Promise<CreatedOnboardingRequest> {
-    const payload: CreateMerchantPayload = {
-      merchantName: draft.merchantName.trim(),
-      owner: {
-        fullName: draft.owner.fullName.trim(),
-        email: draft.owner.email.trim(),
-        phone: draft.owner.phone,
-      },
-      groups: draft.groups.map(({ name, companies }) => ({
-        name: name.trim(),
-        companies: companies.map(normalizeCompany),
-      })),
-      independentCompanies: draft.independentCompanies.map(normalizeCompany),
-    }
+  get(requestId: string, signal?: AbortSignal): Promise<OnboardingRequestDetail> {
+    return apiRequest<OnboardingRequestDetail>(requestPath(requestId), {
+      auth: true, skipRefresh: true, cache: 'no-store', signal,
+    })
+  },
 
+  update(requestId: string, version: number, draft: CreateMerchantPayload, ownerLocked: boolean): Promise<OnboardingSubmissionResult> {
+    const { owner, ...payload } = normalize(draft)
+    validate({ ...payload, owner })
+    const body: OnboardingRequestUpdate = { ...payload, version, ...(ownerLocked ? {} : { owner }) }
+    return apiRequest<OnboardingSubmissionResult>(requestPath(requestId), {
+      method: 'PUT', body, auth: true, skipRefresh: true,
+    })
+  },
+
+  remove(requestId: string): Promise<void> {
+    return apiRequest<void>(requestPath(requestId), { method: 'DELETE', auth: true, skipRefresh: true })
+  },
+
+  setEnabled(requestId: string, enabled: boolean): Promise<void> {
+    return apiRequest<void>(`${requestPath(requestId)}/${enabled ? 'enable' : 'disable'}`, {
+      method: 'POST', auth: true, skipRefresh: true,
+    })
+  },
+
+  async create(draft: CreateMerchantPayload): Promise<CreatedOnboardingRequest> {
+    const payload = normalize(draft)
     validate(payload)
 
     return apiRequest<CreatedOnboardingRequest>(REQUESTS_PATH, {

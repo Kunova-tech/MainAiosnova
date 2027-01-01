@@ -4,6 +4,8 @@ export type AuthUser = {
   name: string
   mfaEnabled: boolean
   profileComplete: boolean
+  /** May enter every merchant in AIOSNova. The server checks this again. */
+  superAdmin?: boolean
   isOwner?: boolean
   canManageUsers?: boolean
   permissions?: string[]

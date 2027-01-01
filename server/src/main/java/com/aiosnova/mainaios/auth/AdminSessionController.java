@@ -20,10 +20,16 @@ public class AdminSessionController {
 
     private final Optional<AdminSessionRepository> sessions;
     private final AdminSessionCookie sessionCookie;
+    private final SuperAdmins superAdmins;
 
-    public AdminSessionController(Optional<AdminSessionRepository> sessions, AdminSessionCookie sessionCookie) {
+    public AdminSessionController(
+            Optional<AdminSessionRepository> sessions,
+            AdminSessionCookie sessionCookie,
+            SuperAdmins superAdmins
+    ) {
         this.sessions = sessions;
         this.sessionCookie = sessionCookie;
+        this.superAdmins = superAdmins;
     }
 
     @GetMapping("/api/auth/session")
@@ -45,6 +51,7 @@ public class AdminSessionController {
                         session.adminUserId(),
                         session.email(),
                         session.expiresAt(),
+                        superAdmins.includes(session.email()),
                         restoredToken
                 ));
     }
@@ -85,6 +92,7 @@ public class AdminSessionController {
             long adminUserId,
             String email,
             Instant expiresAt,
+            boolean superAdmin,
             @JsonInclude(JsonInclude.Include.NON_NULL) String sessionToken
     ) {}
 }

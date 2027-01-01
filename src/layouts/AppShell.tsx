@@ -16,17 +16,17 @@ type PageHeader = {
 
 export const AppShellHeaderContext = createContext<(header: PageHeader) => void>(() => {})
 
-type AppShellProps = { children?: ReactNode; primaryLink?: SidebarLink }
+type AppShellProps = { children?: ReactNode; primaryLinks?: SidebarLink[] }
 
-export function AppShell({ children, primaryLink }: AppShellProps) {
+export function AppShell({ children, primaryLinks }: AppShellProps) {
   const [, setHeader] = useState<PageHeader>(null)
 
   const shell = (
     <AppShellHeaderContext.Provider value={setHeader}>
-      <div className={primaryLink ? 'app-shell app-shell--single-link' : 'app-shell'}>
-        <Sidebar primaryLink={primaryLink} />
+      <div className={primaryLinks ? 'app-shell app-shell--single-link' : 'app-shell'}>
+        <Sidebar primaryLinks={primaryLinks} />
         <div className="app-shell__workspace">
-          {!primaryLink && (
+          {!primaryLinks && (
             <>
               <CompanyTabs />
               <ModuleTabs />
@@ -38,5 +38,5 @@ export function AppShell({ children, primaryLink }: AppShellProps) {
     </AppShellHeaderContext.Provider>
   )
 
-  return primaryLink ? shell : <IdentityNavigationAccessProvider>{shell}</IdentityNavigationAccessProvider>
+  return primaryLinks ? shell : <IdentityNavigationAccessProvider>{shell}</IdentityNavigationAccessProvider>
 }

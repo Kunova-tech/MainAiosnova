@@ -13,7 +13,6 @@ import {
   getSectionIcon,
   IconBuilding,
   IconChevron,
-  IconFolder,
   IconLogout,
   IconPanelLeft,
 } from '@/components/navigation/SidebarIcons'
@@ -421,7 +420,7 @@ function SectionBlock({
   )
 }
 
-export function Sidebar({ primaryLink }: { primaryLink?: SidebarLink } = {}) {
+export function Sidebar({ primaryLinks }: { primaryLinks?: SidebarLink[] } = {}) {
   const location = useLocation()
   const user = useAuthStore((state) => state.user)
   const isHydrated = useAuthStore((state) => state.isHydrated)
@@ -459,8 +458,7 @@ export function Sidebar({ primaryLink }: { primaryLink?: SidebarLink } = {}) {
   const activeModule = findModuleByPath(location.pathname)
   const posModule = activeModule?.module.id === 'customer-revenue.pos' ? activeModule : null
   const PosIcon = getModuleIcon('POS')
-  const displayedSections = primaryLink || posModule ? [] : sections
-  const primaryLabel = primaryLink ? navLabel(primaryLink) : undefined
+  const displayedSections = primaryLinks || posModule ? [] : sections
   const level2Items = useMemo(
     () => buildLevel2Items(companyOptions, companyGroups),
     [companyOptions, companyGroups],
@@ -545,7 +543,7 @@ export function Sidebar({ primaryLink }: { primaryLink?: SidebarLink } = {}) {
   }, [flyoutSectionId, iconTipLabel, companiesPanelOpen])
 
   useEffect(() => {
-    if (!isHydrated || primaryLink) {
+    if (!isHydrated || primaryLinks) {
       return
     }
 
@@ -565,7 +563,7 @@ export function Sidebar({ primaryLink }: { primaryLink?: SidebarLink } = {}) {
       cancelled = true
       controller.abort()
     }
-  }, [isHydrated, primaryLink, sessionUserId, sessionToken, setCompanyData])
+  }, [isHydrated, primaryLinks, sessionUserId, sessionToken, setCompanyData])
 
   async function handleLogout() {
     await logout()
@@ -709,7 +707,7 @@ export function Sidebar({ primaryLink }: { primaryLink?: SidebarLink } = {}) {
       <aside
         className={[
           'sidebar',
-          primaryLink ? 'sidebar--single-link' : '',
+          primaryLinks ? 'sidebar--single-link' : '',
           collapsed ? 'sidebar--collapsed' : '',
         ].filter(Boolean).join(' ')}
         aria-label={t('shell.primaryNav')}
@@ -738,22 +736,26 @@ export function Sidebar({ primaryLink }: { primaryLink?: SidebarLink } = {}) {
       </div>
 
       <nav className="sidebar__nav">
-        {primaryLink && (
-          <section className="sidebar__section">
-            <GlassNavLink
-              to={primaryLink.path}
-              title={primaryLabel}
-              aria-label={primaryLabel}
-              className={collapsed ? 'sidebar__section-icon-only' : undefined}
-            >
-              <span className="sidebar__row-main">
-                <span className="sidebar__icon"><IconFolder /></span>
-                <span className="sidebar__label">{primaryLabel}</span>
-              </span>
-            </GlassNavLink>
-          </section>
-        )}
-        {!primaryLink && posModule && (
+        {primaryLinks?.map((link) => {
+          const label = navLabel(link)
+          const LinkIcon = getModuleIcon(link.label)
+          return (
+            <section key={link.id} className="sidebar__section">
+              <GlassNavLink
+                to={link.path}
+                title={label}
+                aria-label={label}
+                className={collapsed ? 'sidebar__section-icon-only' : undefined}
+              >
+                <span className="sidebar__row-main">
+                  <span className="sidebar__icon"><LinkIcon /></span>
+                  <span className="sidebar__label">{label}</span>
+                </span>
+              </GlassNavLink>
+            </section>
+          )
+        })}
+        {!primaryLinks && posModule && (
           <section className="sidebar__section">
             <GlassNavLink to="/system/core/employees" title="Main Sidebar" aria-label="Main Sidebar">
               <span className="sidebar__row-main">
@@ -781,7 +783,7 @@ export function Sidebar({ primaryLink }: { primaryLink?: SidebarLink } = {}) {
             onExpand={() => setCollapsed(false)}
           />
         ))}
-        {!primaryLink && posModule && (
+        {!primaryLinks && posModule && (
           <section className="sidebar__section sidebar__pos-section" aria-label="POS">
             {collapsed ? (
               <button type="button" className="sidebar__item sidebar__section-icon-only is-active" aria-label="Expand POS menu" title="POS" onClick={() => setCollapsed(false)}>

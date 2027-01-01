@@ -36,7 +36,7 @@ class AdminSessionRestoreTest {
         Optional<AdminSessionRepository> sessions = Optional.of(new InMemorySessions(expiresAt));
         var mvc = MockMvcBuilders.standaloneSetup(
                         new AuthController(null, null, totp, sessionCookie),
-                        new AdminSessionController(sessions, sessionCookie))
+                        new AdminSessionController(sessions, sessionCookie, new SuperAdmins("")))
                 .addFilters(new AdminSessionAuthenticationFilter(sessions, sessionCookie))
                 .build();
 
